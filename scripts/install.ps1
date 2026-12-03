@@ -133,7 +133,7 @@ if ($Skills.Count -eq 0) {
 $pyInfo = Resolve-PythonCommand $Python
 Assert-PythonCompatible $pyInfo
 $pyPrefix = $pyInfo.PrefixArgs
-$skillRoots = Resolve-SkillRoots $SkillRoot $Agent $effectivePrefix
+$skillRoots = @(Resolve-SkillRoots $SkillRoot $Agent $effectivePrefix)
 
 # Preflight all destination paths before copying anything so conflicts never leave partial installs.
 foreach ($skillName in $skillList) {
@@ -235,3 +235,4 @@ Write-Host "Next steps:"
 Write-Host "  1. Run self-test:  $(Join-Path $skillRoots[0] 'wechat-cli\scripts\reader.ps1') self-test --require-sqlcipher"
 Write-Host "  2. Check access:   $(Join-Path $skillRoots[0] 'wechat-cli\scripts\access.ps1') onboard"
 Write-Host "  3. Restart your local AI Agent (Claude Code / Codex / Cursor / WorkBuddy / Antigravity) to refresh skills."
+exit 0
