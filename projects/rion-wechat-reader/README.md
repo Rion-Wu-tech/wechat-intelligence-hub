@@ -22,7 +22,7 @@ Reader 核心不提供：
 - 自动发送、删除、转发或修改消息；
 - 把通知预览冒充为完整聊天记录。
 
-另附可选的 `rion-wechat-access` 实验性助手，支持检查指定外部工具、验证并接入已有材料，以及经单独确认后尝试 macOS 本机获取。它不属于上述只读接口，不下载或附带获取工具；可能重启微信并重签名副本。新机器获取路径尚未实测，不支持 Windows 获取。见[实验性接入说明](../../skills/wechat-cli/references/experimental-access.md)。
+另附可选的 `rion-wechat-access` 实验性助手（修订号 `2026-12-03.2`），支持检查指定外部工具、验证并接入已有材料（含微信 4.1+ 顶层 64 位主口令 `wechat-passphrase.json`），以及经审核 SHA-256 与单独双确认后尝试 macOS（`providers/wxkey/`，可能重启微信并重签名副本）或 Windows（`providers/wcdb-key-tool/`，只读进程内存扫描、不重启微信、不自动提权）本机获取。它不属于上述只读接口，不下载或附带可执行获取工具；双端新机器真实首次获取均尚未实测，保持 `candidate_not_default`。见[实验性接入说明](../../skills/wechat-cli/references/experimental-access.md)与[Windows接入指引](../../skills/wechat-cli/references/windows-access.md)。
 
 统一首次接入入口为 `rion-wechat-access onboard`，默认只检查；`--apply`允许验证接入，获取分支仍要求单独审核和确认。配套Skill负责准备工具、选择参数和验收，用户无需手工复制key。已有配置可用时直接复用。
 
@@ -67,7 +67,7 @@ rion-wechat-cli import-access \
   --pretty
 ```
 
-schema-2 salt-key 文件会使用其中自带的 `db_root` 完成验证；路径型 key 文件仍需加 `--database-root /path/to/authorized/db_storage`。验证通过后，根目录只保存在权限为 `0600` 的私有 key 文件中，后续 `setup --keys-file ...` 无需重复输入。该命令不会自动搜索其他工具的私有状态目录，不获取新 key，也不在输出中显示 key。格式、路径限制与来源说明见 [Access bundle compatibility](docs/access-bundle-compatibility.md)。
+schema-2 salt-key 文件会使用其中自带的 `db_root` / `_db_dir` 完成验证；路径型 key 文件或顶层 64 位十六进制主口令文件（如 `~/.wcdb-key-tool/wechat-passphrase.json`）需加 `--database-root /path/to/authorized/db_storage`。口令文件会在本地按各 `.db` 文件头 16 字节 salt 做 SQLCipher 4 `PBKDF2-HMAC-SHA512`（256,000 次）派生并校验第一页 `HMAC-SHA512`，验证通过后只把派生出的 `salt_keys` 与根目录保存在私有 key 文件中（不落盘原始口令），后续 `setup --keys-file ...` 无需重复输入。该命令不会自动搜索其他工具的私有状态目录，不获取新 key，也不在输出中显示 key 或口令。格式、路径限制与来源说明见 [Access bundle compatibility](docs/access-bundle-compatibility.md)。
 
 ## 高级配置
 

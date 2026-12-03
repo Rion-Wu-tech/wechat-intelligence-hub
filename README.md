@@ -24,13 +24,15 @@ Rion 的通用 Skill 合集 `rionwu-skills` 只负责收录、发现和链接本
 
 ## 安装
 
+**12月4日微信 4.1+ 主口令导入与 Windows 受控候选更新：** Reader 原生支持顶层 64 位十六进制主口令文件（如 `wcdb-key-tool` 的 `~/.wcdb-key-tool/wechat-passphrase.json` 或 `{"passphrase":"<64-hex>"}`）与 `_db_dir` 字段，自动按各库 salt 做 SQLCipher 4 `PBKDF2-HMAC-SHA512`（256,000 次）派生并通过第一页 `HMAC-SHA512` 校验后仅落盘派生 `salt_keys`（原始主口令不落盘、不打印）；新增可选 Windows 只读获取候选 [providers/wcdb-key-tool/](providers/wcdb-key-tool/README.md)（MIT 固定提交 + `windows-safety.patch`）与原生 PowerShell 入口 `skills/wechat-cli/scripts/access.ps1` / `reader.ps1`，Windows 原生 CI（Python 3.11/3.12）已全绿通过真实 ACL、主口令派生及受控候选合成测试（[执行记录](https://github.com/Rion-Wu-tech/wechat-intelligence-hub/actions/runs/47151322561)），真机首次取钥仍待独立 Windows 试点，保持 `candidate_not_default`。
+
 **10月5日接入与草稿更新：** 修复等价key写法误判冲突、混合映射丢失和部分数据库路径匹配问题；新增独立、默认关闭的“确认后填入当前微信输入框”实验模块，仍需用户手动发送。首次获取兼容性尚不能保证，详见[范围与验证记录](docs/access-and-drafts-2026-10-05.md)。
 
 **10月3日可靠性更新：** 长时间范围的简报不再漏掉最新消息，合作前问发票不再被判成待结算，等待中的商机必须带跟进日期，回复草稿不再编造之前的报价；HTML 报告新增三套可切换风格和亮暗模式。首次获取 key 的状态没有变化。见[更新说明](docs/reliability-upgrade-2026-10-03.md)。
 
 **9月22日接入更新：** 已增加材料编码/格式兼容、明确错误码、独立解密计数和`diagnose`诊断。JEV可选辅助分流，但不参与密钥验证；Windows首次获取仍待真机验收。见[更新与排障提示词](docs/access-upgrade-2026-09-22.md)。
 
-向维护者反馈前，让本地Codex运行`access.sh diagnose --support-summary`；Windows用Reader环境的Python运行`rion_wechat_access.py diagnose --support-summary`。它只输出允许分享的版本、状态、计数和错误码，仍请本人检查后再发。只有网页对话、没有本机文件及命令执行能力时，无法直接接入本机微信。另一个工具已能读取时，优先验证已有材料或已解密数据库，不要求重新获取；见[常见卡点处理](docs/access-support.md)。
+向维护者反馈前，让本地Codex运行`access.sh diagnose --support-summary`；Windows 可直接运行原生 PowerShell 入口 `skills\wechat-cli\scripts\access.ps1 diagnose --support-summary`（或用 Reader 环境的 Python 运行 `rion_wechat_access.py diagnose --support-summary`）。它只输出允许分享的版本、状态、计数和错误码，仍请本人检查后再发。只有网页对话、没有本机文件及命令执行能力时，无法直接接入本机微信。另一个工具已能读取时，优先验证已有材料或已解密数据库，不要求重新获取；见[常见卡点处理](docs/access-support.md)。
 
 ### 直接让Codex安装和配置
 
@@ -47,7 +49,7 @@ Rion 的通用 Skill 合集 `rionwu-skills` 只负责收录、发现和链接本
 
 ### 手动安装入口
 
-**先确认接入条件：安装成功不等于已能读取聊天。** 已有本机访问材料可直接验证、导入；没有key时，由Codex按[五步首次接入工作流](skills/wechat-cli/references/access-onboarding.md)核对平台与候选工具。仅对已审核且适配的候选，经明确确认后尝试获取；macOS候选可能重启微信和重签名副本，Windows获取尚未合入。仓库不捆绑获取工具，安装和日常日报均不会触发获取；macOS新机器获取路径尚未实测，不保证所有版本可用。请勿向维护者、社群或Issue发送key、密码和数据库。
+**先确认接入条件：安装成功不等于已能读取聊天。** 已有本机访问材料（含 `all_keys.json` 及微信 4.1+ 顶层 64 位主口令 `wechat-passphrase.json`）可直接验证、派生并导入；没有key时，由Codex按[五步首次接入工作流](skills/wechat-cli/references/access-onboarding.md)核对平台与候选工具。仅对已审核且适配的候选，经明确确认后尝试获取；macOS候选可能重启微信和重签名副本，Windows候选（[providers/wcdb-key-tool/](providers/wcdb-key-tool/README.md)）采用只读运行时内存扫描、不重启微信且不自动提权。仓库不捆绑可执行获取工具，安装和日常日报均不会触发获取；macOS 与 Windows 新机器首次获取路径均尚未完成独立真机试点，不保证所有版本可用。请勿向维护者、社群或Issue发送key、密码和数据库。
 
 克隆仓库：
 
@@ -85,11 +87,11 @@ rion-wechat-cli access-plan --pretty
 
 **卡在找key、反复退出微信？** 先让Codex运行`access.sh status`，根据失败阶段继续处理。新助手支持账号目录自动适配、相对路径材料转换、Reader `salt_keys`复用，以及获取前的文件/调试器检查。不要上传原始日志或key。具体见[接入排障表](skills/wechat-cli/references/access-troubleshooting.md)和[本轮接入升级及仍未解决的兼容项](docs/access-upgrade-2026-09-14.md)。这些改动不代表任意Mac/Windows版本都能自动取得key。
 
-维护者和兼容测试用户可查看[macOS接入候选补丁](providers/wxkey/README.md)：包含上游Intel修复、进程身份核验、等待超时与清理改进。仓库只附补丁和准备脚本，不附可执行获取工具；它尚未通过新机器真实微信获取验收，不是默认安装步骤。
+维护者和兼容测试用户可查看[macOS接入候选补丁](providers/wxkey/README.md)（包含上游Intel修复、进程身份核验、等待超时与清理改进）与[Windows接入候选补丁（wcdb-key-tool）](providers/wcdb-key-tool/README.md)（MIT 固定提交 + `windows-safety.patch`，修复 64 位 `ctypes` 句柄签名、强制 `--timeout`/`--no-auto-detect`/`--quiet` 与脱敏标记）。仓库只附补丁和准备脚本，不附可执行获取工具；双端均尚未通过新机器真实微信获取验收，均不是默认安装步骤。
 
-候选路线要成为默认安装能力，必须先通过[真实首次接入验收](docs/first-access-pilot.md)：数据库可读、目标聊天抽检及官方微信恢复都要分别确认。模拟测试通过不等于真实取钥成功。
+候选路线要成为默认安装能力，必须先通过[真实首次接入验收](docs/first-access-pilot.md)：数据库可读、目标聊天抽检及官方微信状态都要分别确认。模拟测试通过不等于真实取钥成功。
 
-**Windows接入状态：** Reader 的 Windows 原生 CI 已验证虚构材料导入、SQLCipher 读取、ACL 和路径兼容；社区报告过特定微信版本和外接工具组合的个人成功案例，但主仓库未合入 Windows 首次获取，也未完成新电脑上的取钥到日报验收。具体边界与已有方案见[Windows接入指引](skills/wechat-cli/references/windows-access.md)。
+**Windows接入状态：** Reader 已支持 64 位主口令（`wechat-passphrase.json`）本地 PBKDF2 派生导入、`all_keys.json`（含 `_db_dir`）直接复用、受控只读获取候选（`providers/wcdb-key-tool/`）以及原生 PowerShell 入口 `skills/wechat-cli/scripts/access.ps1` / `reader.ps1`。Windows 原生 CI（Python 3.11/3.12）已全绿验证真实 Windows ACL、中文路径、UTF-16 材料、64 位主口令派生及受控候选端到端合成流程（[执行记录](https://github.com/Rion-Wu-tech/wechat-intelligence-hub/actions/runs/47151322561)）；尚无独立 Windows 新电脑完成真实微信首次取钥到完整日报的公开验收，因此保持 `candidate_not_default`。具体步骤与边界见[Windows接入指引](skills/wechat-cli/references/windows-access.md)。
 
 接入助手还会提示复用已存在的wxcli材料，并在启动获取工具前检查LLDB关键接口。数据库验证成功后仍需确认微信恢复；`finish-recovery`只在用户事后确认和进程检查通过后移除恢复锁，正常查询不受该锁影响。
 
