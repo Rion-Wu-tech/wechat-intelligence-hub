@@ -4,6 +4,8 @@
 
 这不是 Prompt 大礼包，而是一个独立的微信旗舰项目。仓库同时提供只读数据入口和情报工作流，并配有可执行入口、边界、测试和全虚构样例。
 
+**兼容主流本地 Agent：** 只要具备本机文件与终端执行能力的主流 AI Agent 均可使用，包括 **Claude Code、Codex、Cursor、Antigravity、WorkBuddy、Qoder、OpenClaw** 等（仅支持网页对话、没有本机文件与命令执行能力的云端聊天无法直接读取本机微信）。底层遵循标准 Skill 结构与独立本地 CLI，不同 Agent 可直接共用同一套本机引擎与只读配置。
+
 当前首发版本为 `v0.9.2-preview.2`。微信相关代码已经具备公开测试条件，但不是“安装后自动读取所有人的完整微信历史”：完整数据库模式需要本人授权的本地数据库和访问材料。Reader 核心不获取密钥、不重签名、不注入、不 Hook 微信；可选的实验性接入助手有独立授权和副作用边界，见下文。
 
 ## 一个产品，两个 Skill
@@ -32,11 +34,11 @@ Rion 的通用 Skill 合集 `rionwu-skills` 只负责收录、发现和链接本
 
 **9月22日接入更新：** 已增加材料编码/格式兼容、明确错误码、独立解密计数和`diagnose`诊断。JEV可选辅助分流，但不参与密钥验证；Windows首次获取仍待真机验收。见[更新与排障提示词](docs/access-upgrade-2026-09-22.md)。
 
-向维护者反馈前，让本地Codex运行`access.sh diagnose --support-summary`；Windows 可直接运行原生 PowerShell 入口 `skills\wechat-cli\scripts\access.ps1 diagnose --support-summary`（或用 Reader 环境的 Python 运行 `rion_wechat_access.py diagnose --support-summary`）。它只输出允许分享的版本、状态、计数和错误码，仍请本人检查后再发。只有网页对话、没有本机文件及命令执行能力时，无法直接接入本机微信。另一个工具已能读取时，优先验证已有材料或已解密数据库，不要求重新获取；见[常见卡点处理](docs/access-support.md)。
+向维护者反馈前，让本地 Agent（Claude Code / Codex / Cursor / Antigravity / WorkBuddy 等）运行 `access.sh diagnose --support-summary`；Windows 可直接运行原生 PowerShell 入口 `skills\wechat-cli\scripts\access.ps1 diagnose --support-summary`（或用 Reader 环境的 Python 运行 `rion_wechat_access.py diagnose --support-summary`）。它只输出允许分享的版本、状态、计数和错误码，仍请本人检查后再发。只有网页对话、没有本机文件及命令执行能力时，无法直接接入本机微信。另一个工具已能读取时，优先验证已有材料或已解密数据库，不要求重新获取；见[常见卡点处理](docs/access-support.md)。
 
-### 直接让Codex安装和配置
+### 直接让本地 Agent 安装和配置
 
-把下面这段发给Codex即可，不需要自己逐条执行命令：
+把下面这段发给你正在用的本地 Agent（Claude Code、Codex、Cursor、Antigravity、WorkBuddy 等均可）即可，不需要自己逐条执行命令：
 
 ```text
 请从 https://github.com/Rion-Wu-tech/wechat-intelligence-hub 安装微信CLI和微信个人情报库，接入这台电脑上我自己的微信。
@@ -49,7 +51,7 @@ Rion 的通用 Skill 合集 `rionwu-skills` 只负责收录、发现和链接本
 
 ### 手动安装入口
 
-**先确认接入条件：安装成功不等于已能读取聊天。** 已有本机访问材料（含 `all_keys.json` 及微信 4.1+ 顶层 64 位主口令 `wechat-passphrase.json`）可直接验证、派生并导入；没有key时，由Codex按[五步首次接入工作流](skills/wechat-cli/references/access-onboarding.md)核对平台与候选工具。仅对已审核且适配的候选，经明确确认后尝试获取；macOS候选可能重启微信和重签名副本，Windows候选（[providers/wcdb-key-tool/](providers/wcdb-key-tool/README.md)）采用只读运行时内存扫描、不重启微信且不自动提权。仓库不捆绑可执行获取工具，安装和日常日报均不会触发获取；macOS 与 Windows 新机器首次获取路径均尚未完成独立真机试点，不保证所有版本可用。请勿向维护者、社群或Issue发送key、密码和数据库。
+**先确认接入条件：安装成功不等于已能读取聊天。** 已有本机访问材料（含 `all_keys.json` 及微信 4.1+ 顶层 64 位主口令 `wechat-passphrase.json`）可直接验证、派生并导入；没有key时，由本地 Agent 按[五步首次接入工作流](skills/wechat-cli/references/access-onboarding.md)核对平台与候选工具。仅对已审核且适配的候选，经明确确认后尝试获取；macOS候选可能重启微信和重签名副本，Windows候选（[providers/wcdb-key-tool/](providers/wcdb-key-tool/README.md)）采用只读运行时内存扫描、不重启微信且不自动提权。仓库不捆绑可执行获取工具，安装和日常日报均不会触发获取；macOS 与 Windows 新机器首次获取路径均尚未完成独立真机试点，不保证所有版本可用。请勿向维护者、社群或Issue发送key、密码和数据库。
 
 克隆仓库：
 
@@ -64,13 +66,13 @@ cd wechat-intelligence-hub
 ./scripts/install.sh --with-sqlcipher --with-html
 ```
 
-不传 Skill 名称时会安装 `wechat-cli`、`wechat-intelligence-hub` 及其本地引擎。即使只指定 `wechat-intelligence-hub`，安装器也会自动补齐它依赖的 `wechat-cli`；用户不需要手工拼装两套组件。
+不传 Skill 名称时会安装 `wechat-cli`、`wechat-intelligence-hub` 及其本地引擎。即使只指定 `wechat-intelligence-hub`，安装器也会自动补齐它依赖的 `wechat-cli`；用户不需要手工拼装两套组件。默认脚本会将 Skill 写入 `${CODEX_HOME:-$HOME/.codex}/skills`；如果你使用 Claude Code、Cursor、Antigravity、WorkBuddy、Qoder 等其他客户端，可直接将 `skills/wechat-cli` 与 `skills/wechat-intelligence-hub` 链接或复制到对应客户端的 Skill 目录，底层会自动复用同一套本机 CLI 与引擎。
 
-`--with-html` 在 Hub 自己的 `.venv` 安装固定版本的 HTML 净化依赖 `nh3`，不修改全局 Python；HTML 还需要本机 Pandoc。没有该依赖时，HTML 生成会明确报错，不降级为未净化页面；纯 Markdown/检索仍可用。已有安装请让 Codex 先确认实际引擎路径、备份代码再升级，保留 Profile、数据库和 key。安装器不会覆盖已有目录。安全改动、影响和回归方法见[升级说明](docs/upgrade-2026-09-14.md)。
+`--with-html` 在 Hub 自己的 `.venv` 安装固定版本的 HTML 净化依赖 `nh3`，不修改全局 Python；HTML 还需要本机 Pandoc。没有该依赖时，HTML 生成会明确报错，不降级为未净化页面；纯 Markdown/检索仍可用。已有安装请让 Agent 先确认实际引擎路径、备份代码再升级，保留 Profile、数据库和 key。安装器不会覆盖已有目录。安全改动、影响和回归方法见[升级说明](docs/upgrade-2026-09-14.md)。
 
-安装后可以直接对Codex说：
+安装后可以直接对你的 Agent 说：
 
-> 用 $wechat-cli 帮我接入这台电脑上我自己的微信。已有配置或key就复用；没有就帮我准备工具，说明影响并确认后获取，再完成验证和配置。
+> 调用 wechat-cli（Codex 可用 `$wechat-cli`）帮我接入这台电脑上我自己的微信。已有配置或key就复用；没有就帮我准备工具，说明影响并确认后获取，再完成验证和配置。
 
 安装 `wechat-cli` Skill 时会同时安装 Rion 自有的 `rion-wechat-reader` 核心。新用户无需第三方二进制即可检查本机覆盖范围，并在 macOS 上读取系统实际保留的微信通知预览；该模式只覆盖入站预览，不能代表完整聊天记录。v0.9.2-preview.2 的公开接口已与旧 `wechat-cli 1.6.19` 的 29 项只读工具、266 个输入字段对齐，可读取用户显式提供的 schema-2 salt-key 授权材料，并安装隔离 SQLCipher 与 Zstandard 运行依赖。维护者在已有授权材料的本机完成了新旧 CLI 真实数据对照、当前 macOS 图片/视频/文件路径验证和微信个人情报库端到端索引验证；这不证明新机器首次取钥或其他微信版本可用。其他版本仍按能力矩阵逐项积累。
 
@@ -85,7 +87,7 @@ rion-wechat-cli access-plan --pretty
 
 `ready` 表示复用已有配置；`ready_to_configure` 才继续用相同输入运行 `setup`；`needs_access` 表示缺少访问材料，不要重复运行setup。JSON顶层 `ok: true` 仅表示诊断完成，请查看 `data.state`。部分覆盖、驱动缺失、多账号和权限问题会分别给出下一步。
 
-**卡在找key、反复退出微信？** 先让Codex运行`access.sh status`，根据失败阶段继续处理。新助手支持账号目录自动适配、相对路径材料转换、Reader `salt_keys`复用，以及获取前的文件/调试器检查。不要上传原始日志或key。具体见[接入排障表](skills/wechat-cli/references/access-troubleshooting.md)和[本轮接入升级及仍未解决的兼容项](docs/access-upgrade-2026-09-14.md)。这些改动不代表任意Mac/Windows版本都能自动取得key。
+**卡在找key、反复退出微信？** 先让本地 Agent 运行 `access.sh status`（Windows 用 `access.ps1 status`），根据失败阶段继续处理。新助手支持账号目录自动适配、相对路径材料转换、Reader `salt_keys` 复用，以及获取前的文件/调试器检查。不要上传原始日志或key。具体见[接入排障表](skills/wechat-cli/references/access-troubleshooting.md)和[本轮接入升级及仍未解决的兼容项](docs/access-upgrade-2026-09-14.md)。这些改动不代表任意Mac/Windows版本都能自动取得key。
 
 维护者和兼容测试用户可查看[macOS接入候选补丁](providers/wxkey/README.md)（包含上游Intel修复、进程身份核验、等待超时与清理改进）与[Windows接入候选补丁（wcdb-key-tool）](providers/wcdb-key-tool/README.md)（MIT 固定提交 + `windows-safety.patch`，修复 64 位 `ctypes` 句柄签名、强制 `--timeout`/`--no-auto-detect`/`--quiet` 与脱敏标记）。仓库只附补丁和准备脚本，不附可执行获取工具；双端均尚未通过新机器真实微信获取验收，均不是默认安装步骤。
 
@@ -97,7 +99,7 @@ rion-wechat-cli access-plan --pretty
 
 完整历史和实时数据库读取要求有权访问的本地数据库与访问材料，且仅覆盖已同步到本机的数据。只读 Reader 与可选接入助手的边界见 [Reader 说明](projects/rion-wechat-reader/README.md)。没有数据库读取条件时，仍可运行全虚构 Demo，验证索引、判断与报告链路。
 
-安装 `wechat-intelligence-hub` 时，脚本会同时把经过隐私扫描的本地引擎放进 Codex 目录，正常调用无需再配置 `WECHAT_HUB_HOME`。先用虚构数据运行 Demo：
+安装 `wechat-intelligence-hub` 时，脚本会同时把经过隐私扫描的本地引擎放到本机共享运行目录（默认 `${CODEX_HOME:-$HOME/.codex}/share/wechat-intelligence-hub`），正常调用无需再配置 `WECHAT_HUB_HOME`。先用虚构数据运行 Demo：
 
 ```bash
 bash projects/wechat-intelligence-hub/scripts/run_demo.sh
@@ -124,36 +126,36 @@ python3 wechat_intelligence_hub.py profile-init \
 
 微信标签不需要照搬维护者的名字。推荐按自己的工作流建立 2–5 类，例如客户、同行、渠道、供应商、自媒体网友或品牌方。可用 `profile-init --inspect-wechat-labels` 只读查看已有标签并生成候选建议；精确关键词检索始终可以覆盖全部微信记录，不受标签限制。
 
-也可以在 Codex 中直接说：
+也可以直接在你的本地 Agent（Claude Code / Codex / Cursor / Antigravity / WorkBuddy 等）中说：
 
 ```text
-$wechat-intelligence-hub 帮我初始化微信个人情报库。先查找我现有的个人说明和当前计划；如果没有，给我准备清单，再只读检查现有微信标签并建议如何分类。
+调用微信个人情报库（wechat-intelligence-hub）帮我初始化。先查找我现有的个人说明和当前计划；如果没有，给我准备清单，再只读检查现有微信标签并建议如何分类。
 ```
 
-重新打开 Codex 后，可以直接说：
+完成初始化后，可以直接说：
 
 ```text
-$wechat-intelligence-hub 查看过去 24 小时微信里最需要我处理的事情
+用微信个人情报库查看过去 24 小时微信里最需要我处理的事情
 ```
 
-## 在 Codex 中怎么使用
+## 在各类本地 Agent 中怎么使用
 
-安装并完成初始化后，不需要记命令行参数，可以直接用自然语言调用：
+安装并完成初始化后，不需要记命令行参数，在 **Claude Code、Codex、Cursor、Antigravity、WorkBuddy、Qoder、OpenClaw** 等任意主流本地 Agent 中都可以直接用自然语言调用（Codex 中也可加 `$wechat-intelligence-hub` 显式点名）：
 
 ```text
-$wechat-intelligence-hub 生成过去 24 小时的完整微信情报日报，分析群聊、重点联系人、待回复事项和商业机会。
+用微信个人情报库生成过去 24 小时的完整微信情报日报，分析群聊、重点联系人、待回复事项和商业机会。
 
-$wechat-intelligence-hub 总结我和「联系人名字」最近聊到哪里，还有什么承诺没有完成。
+用微信个人情报库总结我和「联系人名字」最近聊到哪里，还有什么承诺没有完成。
 
-$wechat-intelligence-hub 搜索过去 7 天所有微信聊天里关于「AI 培训」的讨论。
+用微信个人情报库搜索过去 7 天所有微信聊天里关于「AI 培训」的讨论。
 
-$wechat-intelligence-hub 查找 8 月 1 日至今所有与「某个产品」有关的信息，合并同一件事的上下文并总结进展。
+用微信个人情报库查找 8 月 1 日至今所有与「某个产品」有关的信息，合并同一件事的上下文并总结进展。
 
-$wechat-intelligence-hub 总结微信标签「品牌方」里最近一个月值得跟进的人和事情。
+用微信个人情报库总结微信标签「品牌方」里最近一个月值得跟进的人和事情。
 
-$wechat-intelligence-hub 查看今天最需要我处理的 10 件事。
+用微信个人情报库查看今天最需要我处理的 10 件事。
 
-$wechat-intelligence-hub 根据最新聊天上下文，帮我给「联系人名字」写一条符合我语气的回复草稿。
+用微信个人情报库根据最新聊天上下文，帮我给「联系人名字」写一条符合我语气的回复草稿。
 ```
 
 ### 完整日报同时输出 Markdown 和 HTML
@@ -163,10 +165,10 @@ $wechat-intelligence-hub 根据最新聊天上下文，帮我给「联系人名�
 - **Markdown 版**：适合阅读、复制、归档和继续交给 AI 加工。
 - **交互式 HTML 版**：适合搜索、筛选和浏览，包含综合行动、群聊日报、重点联系人和商单信号雷达四个入口。
 
-直接在 Codex 中说：
+直接在 Agent 对话中说：
 
 ```text
-$wechat-intelligence-hub 生成过去 24 小时的完整微信情报日报，同时输出 Markdown 和旗舰交互式 HTML。
+用微信个人情报库生成过去 24 小时的完整微信情报日报，同时输出 Markdown 和旗舰交互式 HTML。
 ```
 
 主要文件包括：
@@ -196,7 +198,7 @@ cd projects/wechat-intelligence-hub
 .venv/bin/python wechat_intelligence_hub.py render-bundle samples/demo-report --title "微信情报日报（示例）"
 ```
 
-除了按时间生成综合报告，还可以围绕某条信息、某个人、某个群、某个产品/物品、某个微信标签、某个项目或某件具体事件定向查找：系统会先定位相关消息和上下文，再按会话、时间和事件关系去重总结。单个对象和回复建议默认直接在 Codex 中回答，不会为了一个简单问题额外生成网页。如果希望定向调查也保存成双版本，请在请求中明确说“同时输出 Markdown 和 HTML”。
+除了按时间生成综合报告，还可以围绕某条信息、某个人、某个群、某个产品/物品、某个微信标签、某个项目或某件具体事件定向查找：系统会先定位相关消息和上下文，再按会话、时间和事件关系去重总结。单个对象和回复建议默认直接在 Agent 对话中回答，不会为了一个简单问题额外生成网页。如果希望定向调查也保存成双版本，请在请求中明确说“同时输出 Markdown 和 HTML”。
 
 更完整的首次使用、常用提问、输出模式和命令行说明见 [`docs/USAGE.md`](docs/USAGE.md)。
 
