@@ -28,6 +28,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $effectivePrefix = if ($Prefix) {
@@ -65,7 +66,8 @@ function Resolve-PythonCommand([string]$ExplicitPython) {
 
 function Assert-PythonCompatible($PyInfo) {
     $checkCode = 'import platform, sys; ok = (sys.version_info >= (3, 10) and platform.architecture()[0] == "64bit"); print(f"{sys.version_info.major}.{sys.version_info.minor}|{platform.architecture()[0]}"); sys.exit(0 if ok else 2)'
-    $out = & $PyInfo.Exe @($PyInfo.PrefixArgs) -c $checkCode 2>&1
+    $prefix = $PyInfo.PrefixArgs
+    $out = & $PyInfo.Exe @prefix -c $checkCode 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Incompatible Python runtime ($out). Requires 64-bit Python 3.10+."
     }
@@ -130,6 +132,7 @@ if ($Skills.Count -eq 0) {
 
 $pyInfo = Resolve-PythonCommand $Python
 Assert-PythonCompatible $pyInfo
+$pyPrefix = $pyInfo.PrefixArgs
 $skillRoots = Resolve-SkillRoots $SkillRoot $Agent $effectivePrefix
 
 # Preflight all destination paths before copying anything so conflicts never leave partial installs.
@@ -187,7 +190,7 @@ if ($installedReader) {
 
     if ($WithSqlcipher) {
         New-Item -ItemType Directory -Path (Split-Path -Parent $readerVenv) -Force | Out-Null
-        & $pyInfo.Exe @($pyInfo.PrefixArgs) -m venv $readerVenv
+        & $pyInfo.Exe @pyPrefix -m venv $readerVenv
         if ($LASTEXITCODE -ne 0) { throw "Failed to create reader venv at $readerVenv" }
         $venvPython = Join-Path $readerVenv 'Scripts\python.exe'
         $sqlcipherSpec = if ($SqlcipherWheel) { $SqlcipherWheel } elseif ($env:RION_WECHAT_SQLCIPHER_WHEEL) { $env:RION_WECHAT_SQLCIPHER_WHEEL } else { 'sqlcipher3==0.6.2' }
@@ -198,9 +201,9 @@ if ($installedReader) {
         New-Item -ItemType Directory -Path $binDir -Force | Out-Null
         $readerScript = Join-Path $readerTarget 'rion_wechat_reader.py'
         $accessScript = Join-Path $readerTarget 'rion_wechat_access.py'
-        Set-Content -LiteralPath (Join-Path $binDir 'rion-wechat-cli.cmd') -Encoding ASCII -Value "@echo off`r`n`"$venvPython`" `"$readerScript`" %*"
-        Set-Content -LiteralPath (Join-Path $binDir 'rion-wechat-reader.cmd') -Encoding ASCII -Value "@echo off`r`n`"$venvPython`" `"$readerScript`" %*"
-        Set-Content -LiteralPath (Join-Path $binDir 'rion-wechat-access.cmd') -Encoding ASCII -Value "@echo off`r`n`"$venvPython`" `"$accessScript`" %*"
+        Set-Content -LiteralPath (Join-Path $binDir 'rion-wechat-cli.cmd') -Encoding ASCII -Value "@echo off`r`nset PYTHONUTF8=1`r`n`"$venvPython`" `"$readerScript`" %*"
+        Set-Content -LiteralPath (Join-Path $binDir 'rion-wechat-reader.cmd') -Encoding ASCII -Value "@echo off`r`nset PYTHONUTF8=1`r`n`"$venvPython`" `"$readerScript`" %*"
+        Set-Content -LiteralPath (Join-Path $binDir 'rion-wechat-access.cmd') -Encoding ASCII -Value "@echo off`r`nset PYTHONUTF8=1`r`n`"$venvPython`" `"$accessScript`" %*"
         Write-Host "Installed isolated reader runtime -> $readerVenv"
     }
 }
@@ -208,13 +211,13 @@ if ($installedReader) {
 if ($installedHub) {
     New-Item -ItemType Directory -Path (Split-Path -Parent $hubTarget) -Force | Out-Null
     $builder = Join-Path $hubSource 'scripts\build_release.py'
-    & $pyInfo.Exe @($pyInfo.PrefixArgs) $builder --root $hubSource --out $hubTarget
+    & $pyInfo.Exe @pyPrefix $builder --root $hubSource --out $hubTarget
     if ($LASTEXITCODE -ne 0) { throw 'build_release.py failed while installing Hub engine.' }
     Write-Host "Installed Hub engine -> $hubTarget"
 
     if ($WithHtml) {
         $hubVenv = Join-Path $hubTarget '.venv'
-        & $pyInfo.Exe @($pyInfo.PrefixArgs) -m venv $hubVenv
+        & $pyInfo.Exe @pyPrefix -m venv $hubVenv
         if ($LASTEXITCODE -ne 0) { throw "Failed to create Hub HTML venv at $hubVenv" }
         $hubPython = Join-Path $hubVenv 'Scripts\python.exe'
         $reqFile = Join-Path $hubTarget 'requirements-html.txt'

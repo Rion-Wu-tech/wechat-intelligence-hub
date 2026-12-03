@@ -1,5 +1,6 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
 
 $codexRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
 $installedScript = Join-Path $codexRoot 'share\wechat-intelligence-hub\projects\rion-wechat-reader\rion_wechat_access.py'
