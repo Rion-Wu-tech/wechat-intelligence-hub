@@ -4,10 +4,14 @@ on:
   push:
     paths:
       - 'projects/rion-wechat-reader/**'
+      - 'providers/wcdb-key-tool/**'
+      - 'skills/wechat-cli/scripts/*.ps1'
       - '.github/workflows/windows-reader.yml'
   pull_request:
     paths:
       - 'projects/rion-wechat-reader/**'
+      - 'providers/wcdb-key-tool/**'
+      - 'skills/wechat-cli/scripts/*.ps1'
       - '.github/workflows/windows-reader.yml'
   workflow_dispatch:
 
@@ -29,5 +33,7 @@ jobs:
       - name: Install binary runtime dependencies
         run: |
           python -m pip install --only-binary=:all: sqlcipher3==0.6.2 zstandard==0.25.0
-      - name: Test actual Windows ACL and encrypted import
+      - name: Test actual Windows ACL, passphrase import, and reviewed provider workflow
         run: python -m unittest discover -s projects/rion-wechat-reader/tests -p test_windows_native.py -v
+      - name: Test Windows provider candidate preparation manifest
+        run: python -m unittest discover -s providers/wcdb-key-tool/tests -v

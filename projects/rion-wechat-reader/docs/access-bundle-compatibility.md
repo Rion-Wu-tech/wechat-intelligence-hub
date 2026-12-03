@@ -1,6 +1,8 @@
 # Access bundle compatibility
 
-2026-09-22: JSON may be UTF-8 (with or without BOM), UTF-16 or UTF-32. Path entries also accept `raw_key` and strict SQLCipher `x'<hex>'` literals. Salt maps accept 64-hex keys or 96-hex key+salt; the appended salt must match the mapping key. Explicit passphrases are not silently treated as raw keys. Windows uses the Reader's private ACL policy, not POSIX mode bits.
+2026-12-03: `import-access` and `access.sh onboard --source` now also accept top-level 32-byte hex passphrase bundles (`{"passphrase": "<64-hex>"}`, such as `~/.wcdb-key-tool/wechat-passphrase.json` from `TANGandXUE/wcdb-key-tool` or Windows/macOS WeChat 4.1+ passphrase exports), plus `_db_dir` embedded directory metadata. For a passphrase bundle, the Reader derives per-database SQLCipher 4 raw keys (`PBKDF2-HMAC-SHA512`, 256,000 iterations) from each `.db` file's 16-byte salt, verifies SQLCipher 4 page-1 `HMAC-SHA512` before keeping any salt, and then runs SQLCipher schema verification (`--verify`). The raw passphrase is never written to `keys.json` or printed in output; per-path entries still reject embedded `passphrase` fields (`passphrase_requires_derivation`).
+
+2026-09-22: JSON may be UTF-8 (with or without BOM), UTF-16 or UTF-32. Path entries also accept `raw_key` and strict SQLCipher `x'<hex>'` literals. Salt maps accept 64-hex keys or 96-hex key+salt; the appended salt must match the mapping key. Explicit passphrases in path entries are not silently treated as raw keys. Windows uses the Reader's private ACL policy, not POSIX mode bits.
 
 Successful schema reads count independently of recognized WeChat tables. `unrecognized_readable_count` means decryption succeeded but classification did not; `verification_level=sqlite_schema_read` does not claim whole-database integrity. Scan truncation and errors remain in the verification result.
 

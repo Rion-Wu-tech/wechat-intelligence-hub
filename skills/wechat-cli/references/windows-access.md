@@ -6,11 +6,15 @@
 
 | 层次 | 已知证据 | 当前结论 |
 | --- | --- | --- |
-| 社区个人案例 | 有成员报告用第三方WeChatDataAnalysis解密Windows微信4.0数据库，再以自写适配层生成日报；另有成员报告特定4.1.13.12环境实读。 | 说明路线存在，不等于本仓库实现或通用兼容。 |
-| 本仓库 | Reader可验证并导入本人已有材料；`onboard`在Windows明确返回`acquisition_platform_not_supported`。 | 首次取钥未实现，安装与自检不能替代实读。 |
-| 新用户端到端 | 尚无独立Windows机器完成本仓库“首次获取→已知私聊/群聊抽检→Profile→完整日报”的公开验收。 | 不宣称一键接入或成功率。 |
+| 社区个人案例 | 有成员报告用第三方WeChatDataAnalysis解密Windows微信4.0数据库，再以自写适配层生成日报；另有成员报告特定4.1.13.12环境实读。 | 说明路线存在，不等于本仓库通用兼容保证。 |
+| 本仓库 | Reader 已支持 64 位主口令（`wechat-passphrase.json`）本地 PBKDF2 派生导入；`onboard` 在 Windows 现支持受控只读获取候选（`providers/wcdb-key-tool/`，MIT 固定提交 + `windows-safety.patch` + SHA-256 锁定 + 显式双确认），并新增原生 PowerShell 入口 `access.ps1` / `reader.ps1`。 | 代码与合成 SQLCipher 4 / ACL 测试已闭环，默认仍保持 `candidate_not_default`，不自动下载或执行。 |
+| 新用户端到端 | 尚无独立Windows机器完成本仓库“受控获取候选→已知私聊/群聊抽检→Profile→完整日报”的公开真机验收。 | 需真机试点记录，不宣称任意版本一键必通。 |
 
-可研究的外部路线包括[WeChatDataAnalysis](https://github.com/LifeArchiveProject/WeChatDataAnalysis)和[wechat-local-analytics](https://github.com/davids1896/wechat-local-analytics)。前者完整产品包含写入与自动化功能，不能直接当作本仓库的只读组件；后者公开了Windows候选扫描与逐库验证实现，但仍需核验进程归属、版本兼容和本仓库材料格式。两者都不是本仓库默认依赖，不因仓库存在就自动下载或执行。
+可研究的外部路线包括[wcdb-key-tool](https://github.com/TANGandXUE/wcdb-key-tool)（MIT，Windows 4.1+ 主路径已采用只读运行时 `Config.Cipher` 扫描 + HMAC 验证，并统一输出 `~/.wcdb-key-tool/wechat-passphrase.json`）、[huohuoer/wechat-cli](https://github.com/huohuoer/wechat-cli)（Apache-2.0，支持 Windows 4.1+ `Config.Cipher` + XOR 扫描输出 `~/.wechat-cli/all_keys.json`）、[WeChatDataAnalysis](https://github.com/LifeArchiveProject/WeChatDataAnalysis) 和 [wechat-local-analytics](https://github.com/davids1896/wechat-local-analytics)。`WeChatDataAnalysis` 完整产品包含写入与自动化功能，不能直接当作本仓库的只读组件。所有外部工具均不是本仓库默认依赖，不因仓库存在就自动下载或执行。
+
+2026-12-03补充（一）：`import-access` 与 `onboard --source` 现已直接支持顶层 64 位十六进制口令文件（如 `~/.wcdb-key-tool/wechat-passphrase.json` 或 `{"passphrase":"<64-hex>"}`）与 `_db_dir` 字段，导入时自动按每个 `.db` 的 16 字节 salt 做 SQLCipher 4 `PBKDF2-HMAC-SHA512`（256,000 次）派生并通过第一页 `HMAC-SHA512` 校验后，将派生出的 `salt_keys` 永久写入私有 Reader 配置（不保存原始口令）。这意味着 Windows 用户一旦取得口令，即可一次导入永久直读实时库，无需每次重跑外部工具导出离线快照。
+
+2026-12-03补充（二）：仓库新增可选 Windows 接入候选 `providers/wcdb-key-tool/`（固定 MIT 上游提交 `79f1b5b92e12c66aa281b4a60a3c478b5f547dfa` + `windows-safety.patch`，修复 64 位 `ctypes` 句柄签名、强制 `--timeout`/`--no-auto-detect`/`--quiet` 与脱敏标记）以及原生 PowerShell 入口 `skills/wechat-cli/scripts/access.ps1`、`reader.ps1`。用户按 `providers/wcdb-key-tool/README.md` 本地准备并核验 SHA-256 后，即可用 `access.ps1 onboard --provider <脚本> --sha256 <SHA256> --database-root <db_storage> --apply --confirm-reviewed-provider --confirm-side-effects` 完成受控只读内存扫描、真实 SQLCipher 验签与私有配置原子落盘（不重启微信、不注入 DLL、不自动提权）。当前仍保持 `candidate_not_default`，等待独立 Windows 真机端到端试点记录。
 
 2026-09-22补充：`sqlcipher3 0.6.2`官方PyPI已提供Windows wheels，可先匹配当前解释器的位数和ABI，再做加密往返自检。Reader已兼容Windows常见BOM/UTF-16 JSON；不要把格式错误当成必须重取key。`diagnose --source`可用独立临时配置检验本人已有材料。
 

@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import rion_wechat_reader as reader
 import rion_wechat_access as access
@@ -113,13 +115,149 @@ class WindowsPermissionsTests(unittest.TestCase):
                 "scope": {}, "counts": {}, "performed": {}, "next_actions": []}
         with mock.patch.object(reader, "access_plan", return_value=plan), \
              mock.patch.object(reader, "load_json", return_value={}), \
+             mock.patch.object(reader, "sqlcipher_driver", return_value=(object(), "sqlcipher3")), \
              mock.patch.object(access.os.path, "lexists", return_value=False), \
              mock.patch.dict(access.os.environ, {"RION_WECHAT_READER_KEYS": ""}), \
              mock.patch.object(access, "run", side_effect=AssertionError("no acquisition")):
             result = access.onboard(args)
-        self.assertEqual(result["state"], "acquisition_platform_not_supported")
-        self.assertEqual(result["windows_route"]["status"], "community_report_not_integrated")
+        self.assertEqual(result["state"], "provider_required")
+        self.assertEqual(result["windows_route"]["status"], "reviewed_provider_candidate_available")
+        self.assertEqual(result["windows_route"]["candidate"], "providers/wcdb-key-tool")
         self.assertFalse(result["windows_route"]["acquisition_performed"])
+
+    def test_windows_provider_requires_py_and_private_acl(self):
+        exe = self.root / "helper.exe"
+        exe.write_bytes(b"binary")
+        with mock.patch.object(reader, "windows_private_acl", return_value=True):
+            with self.assertRaisesRegex(access.AccessError, "provider_unavailable"):
+                access.provider_digest(exe)
+        script = self.root / "wcdb_key_tool_windows.py"
+        script.write_text("print('ok')\n", encoding="utf-8")
+        with mock.patch.object(reader, "windows_private_acl", side_effect=[True, False]):
+            with self.assertRaisesRegex(access.AccessError, "provider_writable_by_others"):
+                access.provider_digest(script)
+
+    def test_windows_onboard_provider_review_and_consent_gates(self):
+        script = self.root / "wcdb_key_tool_windows.py"
+        script.write_text("print('synthetic')\n", encoding="utf-8")
+        digest = hashlib.sha256(script.read_bytes()).hexdigest()
+        db_dir = self.root / "account" / "db_storage"
+        db_dir.mkdir(parents=True)
+        plan = {"state": "needs_access", "live_database_read_ok": False,
+                "scope": {}, "counts": {}, "performed": {}, "next_actions": []}
+        args = SimpleNamespace(
+            config=self.root / "private" / "config.json",
+            source=None, database_root=db_dir, max_files=10, timeout=60,
+            provider=script, sha256="", apply=False,
+            confirm_reviewed_provider=False, confirm_side_effects=False,
+        )
+        with mock.patch.object(reader, "access_plan", return_value=plan), \
+             mock.patch.object(reader, "load_json", return_value={}), \
+             mock.patch.object(reader, "sqlcipher_driver", return_value=(object(), "sqlcipher3")), \
+             mock.patch.object(reader, "windows_private_acl", return_value=True), \
+             mock.patch.object(access.os.path, "lexists", return_value=False), \
+             mock.patch.dict(access.os.environ, {"RION_WECHAT_READER_KEYS": ""}), \
+             mock.patch.object(access, "run", side_effect=AssertionError("no acquisition")):
+            review = access.onboard(args)
+            self.assertEqual(review["state"], "provider_review_required")
+            self.assertFalse(review["provider_review"]["provider_executed"])
+            args.sha256 = digest
+            args.apply = True
+            auth = access.onboard(args)
+            self.assertEqual(auth["state"], "authorization_required")
+            self.assertEqual(auth["provider_review"]["effects_requiring_confirmation"], ["read_only_wechat_process_memory_scan"])
+
+    def test_windows_run_failure_marker_is_allowlisted_and_cleans_staging(self):
+        script = self.root / "fail_provider.py"
+        script.write_text(
+            "import sys\n"
+            "print('RION_WINDOWS_PROVIDER_MARKER=windows_process_open_denied')\n"
+            "print('RAW_SECRET_DO_NOT_LEAK_12345')\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256(script.read_bytes()).hexdigest()
+        db_dir = self.root / "account" / "db_storage"
+        db_dir.mkdir(parents=True)
+        (db_dir / "session.db").write_bytes(b"\x01" * 4096)
+        args = SimpleNamespace(
+            config=self.root / "cfg" / "config.json",
+            database_root=db_dir, provider=script, sha256=digest,
+            timeout=30, max_files=10,
+            confirm_reviewed_provider=True, confirm_side_effects=True,
+        )
+        with mock.patch.object(access.Path, "home", return_value=self.root), \
+             mock.patch.object(reader, "sqlcipher_driver", return_value=(object(), "sqlcipher3")), \
+             mock.patch.object(reader, "windows_private_acl", return_value=True), \
+             mock.patch.dict(access.os.environ, {"RION_WECHAT_READER_KEYS": ""}):
+            with self.assertRaises(access.AccessError) as raised:
+                access.run(args)
+        self.assertEqual(str(raised.exception), "provider_failed")
+        self.assertIn("windows_process_open_denied", raised.exception.diagnostics["signals"])
+        self.assertNotIn("RAW_SECRET_DO_NOT_LEAK_12345", json.dumps(raised.exception.diagnostics))
+        run_dir = next((self.root / ".config/rion-wechat-reader/access-runs").glob("run-*"))
+        self.assertFalse((run_dir / "extracted_keys.json").exists())
+        worker_json = (run_dir / "worker-result.json").read_text(encoding="utf-8")
+        self.assertNotIn("RAW_SECRET_DO_NOT_LEAK_12345", worker_json)
+
+    @unittest.skipUnless(reader.sqlcipher_driver()[0], "SQLCipher required")
+    def test_windows_onboard_reviewed_provider_end_to_end_with_sqlcipher(self):
+        import test_reader as fixtures
+
+        fixture = fixtures.ReaderContractTest()
+        fixture.setUp()
+        try:
+            key = "47" * 32
+            db_dir = self.root / "account" / "db_storage"
+            db_dir.mkdir(parents=True)
+            for src in (fixture.session, fixture.contact, fixture.message):
+                fixture.encrypt_fixture(src, db_dir / src.name, key)
+
+            provider_script = self.root / "mock_wcdb_windows.py"
+            provider_script.write_text(
+                "import argparse, json, pathlib\n"
+                "p = argparse.ArgumentParser()\n"
+                "sub = p.add_subparsers(dest='cmd', required=True)\n"
+                "e = sub.add_parser('extract')\n"
+                "e.add_argument('--db-dir', required=True)\n"
+                "e.add_argument('--output', required=True)\n"
+                "e.add_argument('--timeout', type=int, default=180)\n"
+                "e.add_argument('--no-auto-detect', action='store_true')\n"
+                "e.add_argument('--quiet', action='store_true')\n"
+                "a = p.parse_args()\n"
+                "assert a.no_auto_detect and a.quiet\n"
+                "db_dir = pathlib.Path(a.db_dir)\n"
+                "out = {f.name: {'enc_key': " + repr(key) + ", 'salt': f.read_bytes()[:16].hex()} for f in db_dir.glob('*.db')}\n"
+                "out['_db_dir'] = str(db_dir)\n"
+                "pathlib.Path(a.output).write_text(json.dumps(out), encoding='utf-8')\n"
+                "print('RION_WINDOWS_PROVIDER_MARKER=windows_config_cipher_matched')\n",
+                encoding="utf-8",
+            )
+            digest = hashlib.sha256(provider_script.read_bytes()).hexdigest()
+            config_path = self.root / "private-cfg" / "config.json"
+            args = SimpleNamespace(
+                config=config_path, source=None, database_root=db_dir,
+                provider=provider_script, sha256=digest,
+                apply=True, confirm_reviewed_provider=True, confirm_side_effects=True,
+                max_files=50, timeout=60,
+            )
+            with mock.patch.object(access.Path, "home", return_value=self.root), \
+                 mock.patch.object(reader, "windows_private_acl", return_value=True), \
+                 mock.patch.dict(access.os.environ, {"HOME": str(self.root), "USERPROFILE": str(self.root), "RION_WECHAT_READER_KEYS": ""}):
+                result = access.onboard(args)
+            self.assertEqual(result["state"], "ready")
+            self.assertTrue(result["live_database_read_ok"])
+            self.assertTrue(result["windows_read_only_scan"])
+            self.assertFalse(result["recovery_review_required"])
+            self.assertTrue(config_path.is_file())
+            self.assertNotIn(key, json.dumps(result))
+            run_dir = next((self.root / ".config/rion-wechat-reader/access-runs").glob("run-*"))
+            self.assertFalse((run_dir / "extracted_keys.json").exists())
+            worker_data = json.loads((run_dir / "worker-result.json").read_text(encoding="utf-8"))
+            self.assertEqual(worker_data["state"], "provider_finished")
+            self.assertIn("windows_config_cipher_matched", worker_data["diagnostics"]["signals"])
+        finally:
+            fixture.tearDown()
 
     def test_preview_directory_protected_before_yield(self):
         seen = []

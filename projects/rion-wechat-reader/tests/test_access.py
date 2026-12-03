@@ -110,7 +110,7 @@ class AccessOnboardingTests(unittest.TestCase):
                 access.run(args)
 
     def test_non_mac_acquisition_rejected(self):
-        with mock.patch.object(access.platform, "system", return_value="Windows"):
+        with mock.patch.object(access.platform, "system", return_value="Linux"):
             with self.assertRaisesRegex(access.AccessError, "platform_not_supported"):
                 access.run(self.args())
 

@@ -171,7 +171,7 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(result['state'], 'existing_provider_material_available')
                 self.assertEqual([item['tool'] for item in result['material_candidates']],
                                  ['wechat-cli', 'wcdb-key-tool'])
-                self.assertEqual([item['importable'] for item in result['material_candidates']], [True, False])
+                self.assertEqual([item['importable'] for item in result['material_candidates']], [True, True])
                 self.assertNotIn('PRIVATE', json.dumps(result))
                 self.assertNotIn(str(setup.root), json.dumps(result))
                 summary = access.support_summary(result)
@@ -179,7 +179,7 @@ class RecoveryTests(unittest.TestCase):
         finally:
             setup.tearDown()
 
-    def test_passphrase_only_material_does_not_suggest_import(self):
+    def test_passphrase_material_candidate_is_marked_importable_without_read(self):
         from test_access import AccessOnboardingTests
         setup = AccessOnboardingTests()
         setup.setUp()
@@ -187,12 +187,18 @@ class RecoveryTests(unittest.TestCase):
             with mock.patch.object(access.Path, 'home', return_value=setup.root):
                 material = setup.root / '.wcdb-key-tool/wechat-passphrase.json'
                 material.parent.mkdir(parents=True)
-                material.write_text('{}')
+                material.write_text('{"passphrase":"PRIVATE_MUST_NOT_BE_READ"}')
                 with mock.patch.object(access.reader, 'access_plan', return_value=setup.plan('needs_access')), \
-                     mock.patch.object(access.reader, 'load_json', return_value={}), \
+                     mock.patch.object(access.reader, 'load_json', return_value={}) as load, \
                      mock.patch.object(access, 'run', side_effect=AssertionError('no acquisition')):
                     result = access.onboard(setup.workflow_args())
-                self.assertIn('口令格式', result['next_actions'][0])
+                self.assertEqual(result['state'], 'existing_provider_material_available')
+                self.assertEqual(result['material_candidates'], [
+                    {'tool': 'wcdb-key-tool', 'location': '~/.wcdb-key-tool/wechat-passphrase.json', 'importable': True}
+                ])
+                self.assertNotIn(material, [call.args[0] for call in load.call_args_list])
+                self.assertNotIn('PRIVATE', json.dumps(result))
+                self.assertIn('--source', result['next_actions'][0])
         finally:
             setup.tearDown()
 

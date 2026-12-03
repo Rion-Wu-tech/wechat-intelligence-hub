@@ -11,9 +11,11 @@ from __future__ import annotations
 import argparse
 import base64
 from collections import Counter
+import concurrent.futures
 import contextlib
 import datetime as dt
 import hashlib
+import hmac
 import html
 import json
 import os
@@ -23,6 +25,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -339,10 +342,8 @@ class DatabaseSet:
         self.config_path = config_path
         self.config = load_json(config_path)
         self.keys_path = Path(
-            os.environ.get(
-                "RION_WECHAT_READER_KEYS",
-                str(self.config.get("keys_file") or "~/.config/rion-wechat-reader/keys.json"),
-            )
+            os.environ.get("RION_WECHAT_READER_KEYS")
+            or str(self.config.get("keys_file") or "~/.config/rion-wechat-reader/keys.json")
         ).expanduser()
         self.keys = load_json(self.keys_path)
         self.session_db = self._path("session_db")
@@ -2204,10 +2205,10 @@ def access_plan(
 
     try:
         config = load_json(config_path)
-        selected_keys = keys_file or Path(os.environ.get(
-            "RION_WECHAT_READER_KEYS",
-            str(config.get("keys_file") or "~/.config/rion-wechat-reader/keys.json"),
-        )).expanduser()
+        selected_keys = keys_file or Path(
+            os.environ.get("RION_WECHAT_READER_KEYS")
+            or str(config.get("keys_file") or "~/.config/rion-wechat-reader/keys.json")
+        ).expanduser()
         if selected_keys.exists() and not safe_mode(selected_keys):
             return finish("unsafe_key_permissions", "访问材料权限未通过检查，尚未读取其内容。", permission_help())
         try:
@@ -2215,7 +2216,8 @@ def access_plan(
         except ReaderError:
             return finish("invalid_access_material", "访问材料无法读取或不是JSON对象。", "检查用户明确提供的文件与格式；不要打印文件内容或填入示例key。")
         entries = material.get("salt_keys", material.get("keys", {
-            k: v for k, v in material.items() if k not in {"database_root", "db_root", "schema_version", "wxid", "image_key"}
+            k: v for k, v in material.items()
+            if not str(k).startswith("_") and k not in {"database_root", "db_root", "schema_version", "wxid", "image_key"}
         }))
         has_material = isinstance(entries, dict) and bool(entries)
         # Explicit inputs describe a different candidate, not the active setup.
@@ -2241,7 +2243,7 @@ def access_plan(
 
         root = database_root
         if root is None:
-            bundled_root = material.get("database_root") or material.get("db_root")
+            bundled_root = material.get("database_root") or material.get("db_root") or material.get("_db_dir")
             root = Path(str(bundled_root)).expanduser() if bundled_root else default_wechat_root()
         if root is None or not root.is_dir():
             return finish("needs_database_location", "尚未找到所选账号的数据库目录。", "确认本人微信已登录并有本地记录；显式指定--database-root，本命令不会全盘搜索key。")
@@ -2432,6 +2434,101 @@ def path_within(root: Path, candidate: Path) -> bool:
         return False
 
 
+SQLCIPHER4_PAGE_SIZE = 4096
+SQLCIPHER4_SALT_SIZE = 16
+SQLCIPHER4_KEY_SIZE = 32
+SQLCIPHER4_HMAC_SIZE = 64
+SQLCIPHER4_KDF_ITER = 256000
+
+
+def normalize_passphrase_hex(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise ReaderError("口令必须是 64 位十六进制字符串", "invalid_passphrase")
+    value = raw.strip()
+    literal = re.fullmatch(r"[xX]'([0-9a-fA-F]{64})'", value)
+    if literal:
+        value = literal.group(1)
+    if not is_hex(value, {64}):
+        raise ReaderError("口令必须是 64 位十六进制字符串", "invalid_passphrase")
+    return value.lower()
+
+
+def verify_sqlcipher4_page1_hmac(enc_key: bytes, page1: bytes) -> bool:
+    """Verify a derived 32-byte SQLCipher 4 key against page 1's HMAC-SHA512."""
+    if len(enc_key) != SQLCIPHER4_KEY_SIZE or len(page1) != SQLCIPHER4_PAGE_SIZE:
+        return False
+    salt = page1[:SQLCIPHER4_SALT_SIZE]
+    mac_salt = bytes(byte ^ 0x3A for byte in salt)
+    mac_key = hashlib.pbkdf2_hmac("sha512", enc_key, mac_salt, 2, dklen=SQLCIPHER4_KEY_SIZE)
+    hmac_data = page1[SQLCIPHER4_SALT_SIZE : SQLCIPHER4_PAGE_SIZE - SQLCIPHER4_HMAC_SIZE]
+    stored_hmac = page1[SQLCIPHER4_PAGE_SIZE - SQLCIPHER4_HMAC_SIZE :]
+    expected = hmac.new(mac_key, hmac_data + struct.pack("<I", 1), hashlib.sha512).digest()
+    return hmac.compare_digest(expected, stored_hmac)
+
+
+def derive_salt_keys_from_passphrase(
+    passphrase_hex: str,
+    root: Path,
+    max_files: int,
+) -> tuple[dict[str, dict[str, Any]], int, int]:
+    """Derive per-database SQLCipher 4 raw keys from a 32-byte hex passphrase.
+
+    Only salts whose derived key passes SQLCipher 4 page-1 HMAC-SHA512 are kept.
+    The raw passphrase is never persisted or returned.
+    """
+    passphrase_bytes = bytes.fromhex(passphrase_hex)
+    salt_samples: dict[str, tuple[bytes, int]] = {}
+    inspected = 0
+    for candidate in sorted(root.rglob("*.db")):
+        if inspected >= max(1, max_files):
+            break
+        if not candidate.is_file():
+            continue
+        inspected += 1
+        try:
+            with candidate.open("rb") as handle:
+                page1 = handle.read(SQLCIPHER4_PAGE_SIZE)
+        except OSError:
+            continue
+        if len(page1) < SQLCIPHER4_PAGE_SIZE or page1.startswith(b"SQLite format 3\x00"):
+            continue
+        salt_hex = page1[:SQLCIPHER4_SALT_SIZE].hex()
+        if salt_hex in salt_samples:
+            sample_page, count = salt_samples[salt_hex]
+            salt_samples[salt_hex] = (sample_page, count + 1)
+        else:
+            salt_samples[salt_hex] = (page1, 1)
+
+    if not salt_samples:
+        raise ReaderError("目录中未发现可验证的加密 SQLCipher 数据库", "passphrase_verification_failed")
+
+    def derive_one(item: tuple[str, tuple[bytes, int]]) -> tuple[str, str | None, int]:
+        salt_hex, (page1, count) = item
+        salt = page1[:SQLCIPHER4_SALT_SIZE]
+        enc_key = hashlib.pbkdf2_hmac("sha512", passphrase_bytes, salt, SQLCIPHER4_KDF_ITER, dklen=SQLCIPHER4_KEY_SIZE)
+        if verify_sqlcipher4_page1_hmac(enc_key, page1):
+            return salt_hex, (enc_key + salt).hex(), count
+        return salt_hex, None, count
+
+    derived_salts: dict[str, dict[str, Any]] = {}
+    matched_dbs = 0
+    failed_dbs = 0
+    workers = min(4, len(salt_samples), os.cpu_count() or 1)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for salt_hex, raw_key_hex, count in pool.map(derive_one, salt_samples.items()):
+            if raw_key_hex is not None:
+                derived_salts[salt_hex] = {"key": raw_key_hex}
+                matched_dbs += count
+            else:
+                failed_dbs += count
+    if not derived_salts:
+        raise ReaderError(
+            "口令经 PBKDF2 派生后未能通过任何加密数据库的 HMAC 校验；请核对账号目录与口令来源",
+            "passphrase_verification_failed",
+        )
+    return derived_salts, matched_dbs, failed_dbs
+
+
 def import_access_bundle(
     source: Path,
     database_root: Path | None,
@@ -2441,7 +2538,7 @@ def import_access_bundle(
     verify: bool,
     max_files: int,
 ) -> dict[str, Any]:
-    """Import an explicitly supplied legacy-compatible access bundle without exposing key material."""
+    """Import an explicitly supplied access bundle or 32-byte hex passphrase without exposing key material."""
     if not source.is_file():
         raise ReaderError("授权材料文件不存在", "access_bundle_missing")
     if not safe_mode(source):
@@ -2452,6 +2549,80 @@ def import_access_bundle(
         raise ReaderError("授权材料不是有效 JSON", "invalid_json") from exc
     if not isinstance(loaded, dict):
         raise ReaderError("授权材料必须是路径到 key 信息的对象", "invalid_access_bundle")
+
+    if database_root is None:
+        bundled_root = (
+            loaded.get("database_root") or loaded.get("db_root") or loaded.get("_db_dir")
+        ) if isinstance(loaded, dict) else None
+        if not bundled_root:
+            raise ReaderError(
+                "路径型或口令型授权材料需要显式提供 --database-root",
+                "database_root_required",
+            )
+        database_root = Path(str(bundled_root)).expanduser()
+    if not database_root.is_dir():
+        raise ReaderError("数据库目录不存在", "database_root_missing")
+
+    root = database_root.resolve()
+    metadata_fields = {"database_root", "db_root", "_db_dir", "schema_version", "wxid", "image_key"}
+    passphrase_metadata = metadata_fields | {"passphrase", "material_type", "version", "created_at", "updated_at"}
+
+    # Top-level passphrase bundle (e.g., wcdb-key-tool ~/.wcdb-key-tool/wechat-passphrase.json).
+    if "passphrase" in loaded:
+        unexpected = [k for k in loaded if not str(k).startswith("_") and k not in passphrase_metadata]
+        if unexpected:
+            raise ReaderError("口令文件不能同时混入路径或密钥映射条目", "invalid_access_bundle")
+        passphrase_hex = normalize_passphrase_hex(loaded.get("passphrase"))
+        derived_salts, derived_dbs, hmac_failed_dbs = derive_salt_keys_from_passphrase(
+            passphrase_hex, root, max_files
+        )
+        metadata_count = len([k for k in loaded if k != "passphrase"])
+        staged_value: dict[str, Any] = {
+            "salt_keys": derived_salts,
+            "database_root": str(root),
+        }
+        verification: dict[str, Any] = {
+            "attempted": verify,
+            "matched_database_count": 0,
+            "unresolved_database_count": None,
+            "hmac_verified_database_count": derived_dbs,
+            "hmac_failed_database_count": hmac_failed_dbs,
+        }
+        if verify:
+            driver, _driver_name = sqlcipher_driver()
+            if driver is None:
+                raise ReaderError("验证加密数据库需要 SQLCipher 运行环境", "sqlcipher_driver_required")
+            with private_temporary_directory(prefix="rion-wechat-access-import-") as temp_dir:
+                staged_keys = Path(temp_dir) / "keys.json"
+                secure_write_json(staged_keys, staged_value)
+                discovery = discover_databases(root, max(1, max_files), staged_keys)
+            matched = int(discovery["authorized_encrypted_count"])
+            unresolved = int(discovery["unresolved_database_count"])
+            verification.update({
+                "matched_database_count": matched,
+                "unresolved_database_count": unresolved,
+                "unrecognized_readable_count": discovery["unrecognized_readable_count"],
+                "scan_truncated": discovery["truncated"],
+                "scan_error_count": discovery["scan_error_count"],
+                "verification_level": "sqlite_schema_read",
+            })
+            if matched == 0:
+                raise ReaderError(
+                    "派生后的密钥未能打开任何发现的加密数据库；未写入目标 key 文件",
+                    "access_bundle_not_compatible",
+                )
+        secure_write_json(keys_file, staged_value, force=force)
+        return {
+            "format": "passphrase_derived_salt_map",
+            "imported_key_count": len(derived_salts),
+            "derived_database_count": derived_dbs,
+            "hmac_failed_database_count": hmac_failed_dbs,
+            "metadata_entry_count": metadata_count,
+            "missing_database_count": 0,
+            "keys_file_permissions_safe": safe_mode(keys_file),
+            "verification": verification,
+            "next_command": "rion-wechat-cli setup --keys-file <private-keys-file> --pretty",
+        }
 
     try:
         schema_version = int(loaded.get("schema_version") or 0) if isinstance(loaded, dict) else 0
@@ -2469,23 +2640,11 @@ def import_access_bundle(
             entry_groups.append((field == "salt_keys" or schema2_salt_map, loaded[field]))
     else:
         entry_groups.append((False, loaded))
-    if database_root is None:
-        bundled_root = (loaded.get("database_root") or loaded.get("db_root")) if isinstance(loaded, dict) else None
-        if not bundled_root:
-            raise ReaderError(
-                "路径型授权材料需要显式提供 --database-root",
-                "database_root_required",
-            )
-        database_root = Path(str(bundled_root)).expanduser()
-    if not database_root.is_dir():
-        raise ReaderError("数据库目录不存在", "database_root_missing")
 
     imported: dict[str, dict[str, Any]] = {}
     imported_salts: dict[str, dict[str, Any]] = {}
-    metadata_fields = {"database_root", "db_root", "schema_version", "wxid", "image_key"}
     metadata_count = len(set(loaded) - {"keys", "salt_keys"}) if wrapped else 0
     missing_file_count = 0
-    root = database_root.resolve()
     allowed_parameters = {
         "cipher_compatibility",
         "cipher_page_size",

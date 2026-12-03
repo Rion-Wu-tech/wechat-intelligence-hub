@@ -23,24 +23,26 @@ import time
 
 import rion_wechat_reader as reader
 
-ACCESS_REVISION = "2026-10-26.1"
+ACCESS_REVISION = "2026-12-03.2"
 
 # Fixed messages only: exceptions may contain private paths or provider material.
 MATERIAL_ERRORS = {
     "invalid_json": "文件不是可读取的JSON；支持UTF-8/BOM、UTF-16/32，请检查导出格式。",
-    "invalid_access_bundle": "材料结构不受支持；提供路径映射、schema-2 keys或Reader salt_keys对象。",
+    "invalid_access_bundle": "材料结构不受支持；提供路径映射、schema-2 keys、Reader salt_keys或顶层64位十六进制passphrase对象。",
     "invalid_key": "需要64位raw key或96位raw key+salt；不能用API密钥、图片密钥或口令替代。",
+    "invalid_passphrase": "顶层passphrase必须是64位十六进制（32字节主口令）；不能填微信密码、API密钥或普通文本。",
+    "passphrase_verification_failed": "口令经SQLCipher 4 PBKDF2派生后未通过任何加密库的HMAC校验；请核对账号目录、口令来源及是否完成XOR解掩码。",
     "invalid_key_parameters": "SQLCipher参数无效；核对导出工具的参数，勿猜测或关闭校验。",
     "key_salt_mismatch": "96位材料末尾的salt与映射条目不一致；核对账号和导出来源。",
     "conflicting_key_fields": "同一条目的key、enc_key、raw_key不一致；核对来源后重新导出。",
-    "passphrase_requires_derivation": "收到的是口令，尚需由对应provider按每个库的salt派生；不要直接当raw key。",
+    "passphrase_requires_derivation": "单条路径映射中不能把口令直接当raw key；请改用顶层{\"passphrase\":\"<64位hex>\"}文件配合--database-root派生导入。",
     "empty_access_bundle": "材料文件没有数据库密钥；安装成功或空JSON不代表已经获取成功。",
     "unsafe_key_permissions": "材料权限不满足私有要求；Windows检查真实ACL，macOS检查文件权限。",
     "unsafe_access_bundle_path": "材料中的数据库路径超出所选目录；检查迁移路径，不自动扩大账号范围。",
     "access_bundle_not_compatible": "未打开任何加密库；核对账号、目录、salt和派生类型，此结果不能单独证明版本不支持。",
     "sqlcipher_driver_required": "当前Python缺少SQLCipher；先修复该运行环境，无需重新获取key。",
     "database_root_missing": "所选数据库目录不存在；检查路径迁移。",
-    "database_root_required": "路径型材料需要指定本人的数据库目录。",
+    "database_root_required": "路径型或口令型材料需要指定本人的数据库目录。",
     "access_bundle_missing": "所选材料文件不存在；只提供本机路径，无需粘贴key。",
 }
 
@@ -213,10 +215,16 @@ def private_path(path: Path) -> Path:
 
 def provider_digest(path: Path) -> str:
     path = private_path(path)
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise AccessError("provider_unavailable")
-    if path.stat().st_mode & 0o022:
-        raise AccessError("provider_writable_by_others")
+    if platform.system() == "Windows":
+        if not path.is_file() or path.suffix.lower() != ".py":
+            raise AccessError("provider_unavailable")
+        if not reader.safe_mode(path) or not reader.safe_mode(path.parent):
+            raise AccessError("provider_writable_by_others")
+    else:
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise AccessError("provider_unavailable")
+        if path.stat().st_mode & 0o022:
+            raise AccessError("provider_writable_by_others")
     with path.open("rb") as handle:
         digest = hashlib.sha256()
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -282,6 +290,13 @@ PROVIDER_MARKERS = (
     ("none mapped to local DB salts", "account_salt_mismatch"),
     ("no derived key verified page-1 HMAC", "key_verification_failed"),
     ("partial key coverage", "partial_key_coverage"),
+    ("RION_WINDOWS_PROVIDER_MARKER=partial_key_coverage", "partial_key_coverage"),
+    ("RION_WINDOWS_PROVIDER_MARKER=windows_wechat_not_running", "windows_wechat_not_running"),
+    ("RION_WINDOWS_PROVIDER_MARKER=windows_process_open_denied", "windows_process_open_denied"),
+    ("RION_WINDOWS_PROVIDER_MARKER=windows_config_cipher_matched", "windows_config_cipher_matched"),
+    ("RION_WINDOWS_PROVIDER_MARKER=windows_legacy_scan_matched", "windows_legacy_scan_matched"),
+    ("RION_WINDOWS_PROVIDER_MARKER=windows_no_key_matched", "windows_no_key_matched"),
+    ("RION_WINDOWS_PROVIDER_MARKER=windows_scan_timeout", "windows_scan_timeout"),
 )
 PROVIDER_SIGNALS = {code for _, code in PROVIDER_MARKERS}
 PREFLIGHT_ERRORS = {
@@ -318,6 +333,12 @@ SIGNAL_ACTIONS = {
     "pbkdf_shadow_signature_unverified": "旧临时副本的签名未通过检查；本轮不启动它，先核对来源，不关闭系统保护。",
     "debugger_unavailable": "核对Command Line Tools和实际Apple Python的LLDB导入能力。",
     "partial_key_coverage": "可能只得到部分材料；显式connect只读验证覆盖范围，不直接重新获取或宣称全量可读。",
+    "windows_wechat_not_running": "未检测到运行中的Weixin.exe进程；请先在当前Windows会话中打开并登录本人微信，再重新尝试。",
+    "windows_process_open_denied": "当前会话无权只读打开Weixin.exe进程内存；核对进程归属本人账号后，可由用户决定是否在管理员终端重试，助手不会自动提权。",
+    "windows_config_cipher_matched": "已通过Windows 4.1+只读Config.Cipher扫描匹配到密钥材料，将由Reader进行真实SQLCipher只读验签。",
+    "windows_legacy_scan_matched": "已通过Windows 4.0.x只读内存扫描匹配到密钥材料，将由Reader进行真实SQLCipher只读验签。",
+    "windows_no_key_matched": "只读扫描未匹配到当前账号db_storage的密钥；核对登录账号与目录是否一致，或改用已验证的64位主口令文件(wechat-passphrase.json)通过onboard --source导入。",
+    "windows_scan_timeout": "Windows只读内存扫描超时并已中止；核对微信状态与db_storage规模，不要静默循环重试。",
 }
 
 
@@ -486,6 +507,19 @@ def preflight_debugger() -> None:
 def inspect(provider: Path, expected: str, root: Path) -> dict:
     digest = provider_digest(provider)
     check_root(root)
+    if platform.system() == "Windows":
+        return {
+            "state": "review_required",
+            "experimental": True,
+            "system": "Windows",
+            "provider_sha256": digest,
+            "digest_matches": bool(expected) and digest == expected.lower(),
+            "provider_executed": False,
+            "password_route": "Windows current-user session (read-only ReadProcessMemory); no password passed and no automatic UAC elevation",
+            "source_review_required": "Verify this patched wcdb_key_tool_windows.py uses read-only PROCESS_VM_READ|PROCESS_QUERY_INFORMATION, enforces --timeout/--no-auto-detect/--quiet, and does not modify WeChat.",
+            "effects_requiring_confirmation": ["read_only_wechat_process_memory_scan"],
+            "not_guaranteed": ["new_machine_compatibility", "all_wechat_4_1_x_versions", "non_admin_process_open_when_wechat_elevated"],
+        }
     return {
         "state": "review_required",
         "experimental": True,
@@ -513,7 +547,13 @@ def preflight_database_access(root: Path, max_files: int = 500) -> int:
                 if not name.lower().endswith(".db"):
                     continue
                 path = private_path(Path(directory) / name)
-                fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+                flags = (
+                    os.O_RDONLY
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_NONBLOCK", 0)
+                    | getattr(os, "O_BINARY", 0)
+                )
+                fd = os.open(path, flags)
                 try:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise AccessError("database_not_regular_file")
@@ -683,7 +723,154 @@ def connect(source: Path | None, root: Path, config: Path, max_files: int = 500)
                 run_dir.rmdir()
 
 
+def _ensure_private_windows_dir(path: Path, error_code: str) -> None:
+    path = private_path(path)
+    missing: list[Path] = []
+    probe = path
+    while not probe.exists():
+        missing.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if not reader.windows_private_acl(directory, initialize=True):
+            raise AccessError(error_code)
+    if not missing and not reader.safe_mode(path):
+        raise AccessError(error_code)
+
+
+def bounded_windows_provider(argv: list[str], env: dict[str, str], timeout: int, *, diagnostics: dict | None = None) -> str:
+    """Run reviewed Windows provider with strict timeout and allowlisted marker parsing only."""
+    diagnostics = diagnostics if diagnostics is not None else {}
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    process = subprocess.Popen(
+        argv, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        creationflags=creationflags,
+    )
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        if output:
+            # Cap scanned output to avoid unbounded memory use; never persist raw output.
+            provider_signals(output[:65536], diagnostics)
+        code = int(process.returncode or 0)
+        diagnostics.update(phase="provider_exit", exit_code=code, timed_out=False)
+        return "provider_finished" if code == 0 else "provider_failed"
+    except subprocess.TimeoutExpired as exc:
+        diagnostics.update(phase="provider_timeout", timed_out=True)
+        if getattr(exc, "output", None):
+            provider_signals(bytes(exc.output)[:65536], diagnostics)
+        with contextlib.suppress(OSError):
+            process.kill()
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            tail, _ = process.communicate(timeout=5)
+            if tail:
+                provider_signals(tail[:65536], diagnostics)
+        return "provider_timeout_cleanup_required"
+
+
+def run_windows(args: argparse.Namespace) -> dict:
+    """Controlled Windows read-only key acquisition using a reviewed, SHA-256-pinned provider."""
+    if not args.confirm_reviewed_provider or not args.confirm_side_effects:
+        raise AccessError("explicit_confirmation_required")
+    if os.environ.get("RION_WECHAT_READER_KEYS"):
+        raise AccessError("key_environment_override_requires_removal")
+    if not args.sha256 or provider_digest(args.provider) != args.sha256.lower():
+        raise AccessError("provider_digest_mismatch")
+    root, config = check_root(args.database_root), private_path(args.config)
+    if config.exists():
+        raise AccessError("reader_config_exists_not_overwritten")
+    if reader.sqlcipher_driver()[0] is None:
+        raise AccessError("sqlcipher_driver_required")
+    _, db_storage = provider_roots(root)
+    reader.prepare_private_output(config, chmod_parent=False)
+    if not reader.safe_mode(config.parent):
+        raise AccessError("config_directory_not_private")
+    state_root = private_path(Path.home() / ".config" / "rion-wechat-reader")
+    _ensure_private_windows_dir(state_root, "run_directory_not_private")
+    parent = private_path(state_root / "access-runs")
+    _ensure_private_windows_dir(parent, "run_directory_not_private")
+    run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=parent))
+    if not reader.windows_private_acl(run_dir, initialize=True):
+        with contextlib.suppress(OSError):
+            run_dir.rmdir()
+        raise AccessError("run_directory_not_private")
+
+    diagnostics: dict = {"phase": "database_preflight", "provider_started": False}
+    staged_keys = run_dir / "extracted_keys.json"
+    state = "worker_preflight_failed"
+    try:
+        diagnostics["readable_database_count"] = preflight_database_access(db_storage, args.max_files)
+        # Pre-create empty staging file with strict Windows private ACL before provider writes to it.
+        staged_keys.write_bytes(b"")
+        if not reader.windows_private_acl(staged_keys, initialize=True):
+            raise AccessError("unsafe_key_permissions")
+        diagnostics["phase"] = "provider_start"
+        env = {
+            key: os.environ[key]
+            for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA")
+            if key in os.environ
+        }
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONNOUSERSITE"] = "1"
+        argv = [
+            sys.executable, "-I", str(args.provider.absolute()),
+            "extract", "--db-dir", str(db_storage),
+            "--output", str(staged_keys),
+            "--timeout", str(args.timeout),
+            "--no-auto-detect", "--quiet",
+        ]
+        diagnostics["provider_started"] = True
+        state = bounded_windows_provider(argv, env, args.timeout + 30, diagnostics=diagnostics)
+    except AccessError as exc:
+        state = str(exc) if str(exc) in PREFLIGHT_ERRORS else str(exc)
+        with contextlib.suppress(OSError, reader.ReaderError):
+            reader.secure_write_json(
+                run_dir / "worker-result.json",
+                {"state": state if state in WORKER_STATES else "worker_preflight_failed", "diagnostics": safe_diagnostics(diagnostics)},
+                force=True,
+            )
+        raise
+    except (OSError, subprocess.SubprocessError) as exc:
+        diagnostics["provider_started"] = False
+        state = "provider_start_failed"
+        with contextlib.suppress(OSError, reader.ReaderError):
+            reader.secure_write_json(
+                run_dir / "worker-result.json",
+                {"state": state, "diagnostics": safe_diagnostics(diagnostics)},
+                force=True,
+            )
+        raise AccessError(state, safe_diagnostics(diagnostics)) from exc
+    finally:
+        if state != "provider_finished":
+            with contextlib.suppress(FileNotFoundError, OSError):
+                staged_keys.unlink()
+
+    reader.secure_write_json(
+        run_dir / "worker-result.json",
+        {"state": state, "diagnostics": safe_diagnostics(diagnostics)},
+        force=True,
+    )
+    if state != "provider_finished":
+        raise AccessError(state, safe_diagnostics(diagnostics))
+    try:
+        if not staged_keys.is_file() or staged_keys.stat().st_size == 0 or not reader.safe_mode(staged_keys):
+            raise AccessError("provider_material_owner_invalid", safe_diagnostics(diagnostics))
+        result = connect(staged_keys, root, config, args.max_files)
+        result["recovery_review_required"] = False
+        result["windows_read_only_scan"] = True
+        if result["state"] == "ready":
+            result["next_step"] = "数据库已通过只读验签并写入私有Reader配置（未重启微信）；抽检所需私聊、群聊、标签和时间范围即可开始使用。"
+        return result
+    finally:
+        with contextlib.suppress(FileNotFoundError, OSError):
+            staged_keys.unlink()
+
+
 def run(args: argparse.Namespace) -> dict:
+    if platform.system() == "Windows":
+        return run_windows(args)
     if platform.system() != "Darwin":
         raise AccessError("acquisition_platform_not_supported")
     if os.geteuid() == 0:
@@ -759,7 +946,7 @@ def run(args: argparse.Namespace) -> dict:
 KNOWN_MATERIAL_LOCATIONS = (
     ("wxkey", ".config/wxcli/config.json", True),
     ("wechat-cli", ".wechat-cli/all_keys.json", True),
-    ("wcdb-key-tool", ".wcdb-key-tool/wechat-passphrase.json", False),
+    ("wcdb-key-tool", ".wcdb-key-tool/wechat-passphrase.json", True),
 )
 
 
@@ -797,7 +984,7 @@ def onboard(args: argparse.Namespace) -> dict:
     # Preview uses a disposable private directory, never publishes configuration.
     if source is not None and plan["state"] in {"verification_failed", "partial", "needs_access"}:
         material = reader.load_json(source)
-        bundled = material.get("database_root") or material.get("db_root")
+        bundled = material.get("database_root") or material.get("db_root") or material.get("_db_dir")
         material_root = root or (Path(str(bundled)).expanduser() if bundled else reader.default_wechat_root())
         if material_root is not None:
             material_root = check_root(material_root)
@@ -823,7 +1010,7 @@ def onboard(args: argparse.Namespace) -> dict:
     selected_keys = source or private_path(Path("~/.config/rion-wechat-reader/keys.json"))
     material = reader.load_json(selected_keys)
     if root is None:
-        bundled = material.get("database_root") or material.get("db_root")
+        bundled = material.get("database_root") or material.get("db_root") or material.get("_db_dir")
         root = Path(str(bundled)).expanduser() if bundled else reader.default_wechat_root()
     if root is None:
         outcome.update(state="needs_database_location", next_actions=["确认本人账号和数据库目录后继续。"])
@@ -845,38 +1032,58 @@ def onboard(args: argparse.Namespace) -> dict:
     found = known_material_candidates()
     if found:
         importable = [item for item in found if item["importable"]]
-        actions = ["检测到本机已知工具的输出文件，仅检查了是否存在，未读取内容或确认可用。确认属于所选账号后，以onboard --source显式指定该文件先验证；不要重新获取或覆盖它。"]
+        actions = [
+            "检测到本机已知工具的输出文件，仅检查了是否存在，未读取内容或确认可用。"
+            "确认属于所选账号后，以onboard --source显式指定该文件（口令文件请同时带--database-root，将自动按各库salt派生并校验）先验证，通过后加--apply永久写入Reader配置；不要重新获取或覆盖它。"
+        ]
         if not importable:
-            actions = ["检测到的材料是口令格式，需要按各数据库salt派生，当前助手尚不能直接导入；不要因此重新获取，先保留该文件。"]
+            actions = ["检测到的材料当前助手尚不能直接导入；不要因此重新获取，先保留该文件。"]
         outcome.update(state="existing_provider_material_available",
                        material_candidates=found, next_actions=actions)
         return outcome
-    if platform.system() != "Darwin":
+    system = platform.system()
+    if system not in {"Darwin", "Windows"}:
         outcome.update(state="acquisition_platform_not_supported", next_actions=["此助手尚未实现本系统获取；可以验证用户已有的授权材料。"])
-        if platform.system() == "Windows":
-            outcome["windows_route"] = {
-                "status": "community_report_not_integrated",
-                "reported_dll_version": "4.1.13.12",
-                "reference": "skills/wechat-cli/references/windows-access.md",
-                "acquisition_performed": False,
-            }
-            outcome["next_actions"] = [
-                "Windows获取仍未合入；先看windows-access指引，区分依赖、ACL、转换和校验失败。",
-                "已有本人材料先验证复用。社区4.1.13.12成功案例不代表本机兼容，不删平台判断、不自动运行群友脚本。",
-            ]
         return outcome
     if reader.sqlcipher_driver()[0] is None:
         outcome.update(state="dependency_required", next_actions=["先为当前CLI运行环境安装SQLCipher，再继续。"])
         return outcome
-    if args.provider is None:
+    provider = getattr(args, "provider", None)
+    sha256 = getattr(args, "sha256", "")
+    if provider is None:
+        if system == "Windows":
+            outcome["windows_route"] = {
+                "status": "reviewed_provider_candidate_available",
+                "candidate": "providers/wcdb-key-tool",
+                "reported_dll_version": "4.1.13.12",
+                "supported_import_formats": ["path_key_map", "schema2_salt_map", "passphrase_derived_salt_map"],
+                "reference": "skills/wechat-cli/references/windows-access.md",
+                "acquisition_performed": False,
+            }
+            outcome.update(
+                state="provider_required",
+                next_actions=[
+                    "Windows 已支持受控只读获取候选：先按 providers/wcdb-key-tool/README.md 审核并准备固定提交脚本，再用 onboard --provider <脚本> --sha256 <已审核SHA256> --database-root <db_storage> 预检并在用户明确确认后加 --apply --confirm-reviewed-provider --confirm-side-effects 执行。",
+                    "若已有本人账号的 wechat-passphrase.json 或 all_keys.json，可直接用 onboard --source <文件> --database-root <db_storage> --apply 自动派生并永久写入Reader配置，无需重复扫描内存。",
+                ],
+            )
+            return outcome
         outcome.update(state="provider_required", next_actions=["由Codex按接入指引核验并准备固定版本的本地获取工具，无需用户手工找key。"])
         return outcome
-    inspection = inspect(args.provider, args.sha256, root)
+    inspection = inspect(provider, sha256, root)
     outcome["provider_review"] = inspection
     if not inspection["digest_matches"]:
         outcome.update(state="provider_review_required", next_actions=["核验源码和具体构建，再传入已审核的SHA256；不要自动接受现场计算出的哈希。"])
         return outcome
     if not args.apply or not args.confirm_reviewed_provider or not args.confirm_side_effects:
+        if system == "Windows":
+            outcome.update(
+                state="authorization_required",
+                next_actions=[
+                    "向用户确认本次 Windows 只读内存扫描范围（仅只读访问当前会话的 Weixin.exe 并校验所选 db_storage，不重启微信、不注入 DLL、不修改微信程序，也不自动提权）；明确确认后加 --apply --confirm-reviewed-provider --confirm-side-effects 继续。"
+                ],
+            )
+            return outcome
         outcome.update(state="authorization_required", next_actions=["向用户确认进程访问、微信退出/重启和副本重签名；确认后才继续，密码只在系统授权窗口输入。"])
         return outcome
     args.database_root = root

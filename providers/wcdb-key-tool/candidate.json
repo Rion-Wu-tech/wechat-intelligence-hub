@@ -1,0 +1,14 @@
+{
+  "upstream": "https://github.com/TANGandXUE/wcdb-key-tool",
+  "license": "MIT",
+  "base_commit": "79f1b5b92e12c66aa281b4a60a3c478b5f547dfa",
+  "entrypoint": "wcdb_key_tool_windows.py",
+  "patch": "windows-safety.patch",
+  "patch_sha256": "3ea250c7ccc46969e3e5211222c62614ef6f9b4724f591bca8afe3d42be65b6e",
+  "expected_entrypoint_sha256": "beb5f27c36ba3dfad48064ab012e09a015c29ce1cd9f94953b5f899859ff27ca",
+  "python_min_version": "3.10",
+  "platform": "Windows",
+  "status": "candidate_not_default",
+  "fresh_wechat_acquisition_verified": false,
+  "windows_runtime_verified": false
+}

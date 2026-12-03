@@ -2,7 +2,7 @@
 
 对外反馈优先`access.sh diagnose --support-summary`（2026-09-22.2+），不要要求用户发送完整日志。网页版没有本地工具、其他项目已跑通、Windows目录权限和材料复用见[接入支持流程](../../../docs/access-support.md)。安装后的独立Skill无法打开该仓库链接时，参考公开仓库同名文档。
 
-2026-09-22起优先使用`access.sh diagnose`；需要检查用户已有材料时加`--source <本机文件> --database-root <本人数据库目录>`。材料在临时配置中验证，主配置保持不变。返回`material_error.code`定位JSON、raw key、salt、SQLCipher等问题。UTF-8 BOM、UTF-16/32和严格的`x'…'`字面量已兼容；图片/API密钥和口令不作为raw key。
+2026-09-22起优先使用`access.sh diagnose`；需要检查用户已有材料时加`--source <本机文件> --database-root <本人数据库目录>`。材料在临时配置中验证，主配置保持不变。返回`material_error.code`定位JSON、raw key、salt、passphrase（`invalid_passphrase` / `passphrase_verification_failed`）或SQLCipher等问题。UTF-8 BOM、UTF-16/32、严格的`x'…'`字面量，以及顶层64位十六进制主口令（如`{"passphrase": "<64-hex>"}`，本地按各库salt完成SQLCipher 4 PBKDF2-HMAC-SHA512派生并HMAC验签后只保存派生`salt_keys`）均已兼容；图片/API密钥不作为raw key。
 
 `unrecognized_readable_count`表示已经解密但表结构尚未识别的数据库，不要要求用户重新获取key。`verification_level=sqlite_schema_read`不是所有页面完整性或所有聊天覆盖的证明。
 
@@ -27,7 +27,7 @@ Windows 的平台入口、DLL候选转换、SQLCipher、ACL与文本验收见 [W
 | 状态或信号 | 应做的检查 | 不应做的事 |
 |---|---|---|
 | `ready` | 抽检群聊、私聊、标签和时间范围，直接使用 | 重取key |
-| `existing_provider_material_available` | 仅表示固定清单里某个已知工具的输出文件存在（wxkey、wechat-cli、wcdb-key-tool），见`material_candidates`。确认是本账号材料后，对`importable:true`的文件用`onboard --source`显式验证；口令格式先保留 | 当成已验证key，或无视它再获取 |
+| `existing_provider_material_available` | 仅表示固定清单里某个已知工具的输出文件存在（wxkey、wechat-cli、wcdb-key-tool），见`material_candidates`。确认是本账号材料后，对`importable:true`的文件（含`wcdb-key-tool`的`wechat-passphrase.json`）用`onboard --source`显式验证与导入 | 当成已验证key，或无视它再获取 |
 | `dependency_required` | 检查实际CLI解释器的SQLCipher/zstandard；使用安装脚本提供的独立环境 | 以为系统Python装了包就一定可用 |
 | `account_selection_required` | 请用户确认唯一目标账号 | 根据目录修改时间猜账号 |
 | `database_read_permission_denied` | 核对实际提权Python的文件访问权限。root不自动豁免TCC | 反复重启微信、全盘搜索或关闭SIP |

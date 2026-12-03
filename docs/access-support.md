@@ -27,7 +27,7 @@
 
 不自动扫描其他工具的私有配置，不运行聊天附件中的脚本，不把已解密数据库提交到Issue。
 
-2026-10-26起，`onboard`会检查固定清单中的已知工具输出（只看文件是否存在，不读内容）：wxkey 的 `~/.config/wxcli/config.json`、wechat-cli 的 `~/.wechat-cli/all_keys.json`、wcdb-key-tool 的 `~/.wcdb-key-tool/wechat-passphrase.json`。命中时返回 `material_candidates`，脱敏摘要只给工具名 `known_material_tools`。口令格式需按各库 salt 派生，暂不能直接导入；不要因此重新获取。
+2026-12-03起，已知工具清单中的三类材料（wxkey 的 `~/.config/wxcli/config.json`、wechat-cli 的 `~/.wechat-cli/all_keys.json`、wcdb-key-tool 的 `~/.wcdb-key-tool/wechat-passphrase.json`）均已标记为 `importable: true`。其中顶层 64 位十六进制口令文件在用户显式指定 `onboard --source <文件> --database-root <db_storage> --apply` 后，会由 Reader 自动按各库 salt 做 SQLCipher 4 `PBKDF2-HMAC-SHA512`（256,000 次）派生并逐库通过第一页 `HMAC-SHA512` + SQLCipher schema 校验，再把派生后的 `salt_keys` 永久写入私有配置（原始口令不落盘、不打印）；不要因此重新获取。
 
 ## Mac失败或换最新版仍失败
 
@@ -43,7 +43,7 @@
 
 `diagnose --support-summary`是专用脱敏输出，仅包含白名单字段，不包含路径、姓名、聊天、密钥、自由文本错误或原始日志。它不会联网、启动获取或覆盖配置。诊断成功返回码不等于接入成功，要看`data.state`。
 
-维护者提供Windows CI虚构数据库测试，覆盖真实ACL、中文路径及UTF-16材料的SQLCipher读取；CI通过仍不证明真实微信进程获取兼容。没有已验证材料时，首次获取依旧需要独立审计和知情授权。
+维护者提供 Windows CI 虚构数据库测试，覆盖真实 Windows ACL、中文路径、UTF-16 材料、顶层 64 位主口令派生以及受控 Windows 获取候选（`providers/wcdb-key-tool/`）的 SHA-256 校验与端到端合成导入流程；CI 通过仍不证明真实微信进程获取兼容。没有已验证材料时，首次获取依旧需要按 `providers/wcdb-key-tool/README.md` 完成独立源码准备、SHA-256 锁定和知情双确认。
 
 Windows 上“Skill 安装成功”和“完整数据库接入成功”必须分开报告。社区某台机器的经验不能替代本仓库对当前微信版本的真机验收；目前不提供一键获取承诺。对已安装但缺材料的用户，先查本机已有合法材料或明文数据库，再给出具体缺口，不反复重装 Skill。
 

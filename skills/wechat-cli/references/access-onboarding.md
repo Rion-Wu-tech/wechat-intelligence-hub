@@ -1,6 +1,6 @@
 # 首次接入流程
 
-Windows 用户先读 [Windows 分阶段接入指引](windows-access.md)。社区已有特定版本成功案例，但获取分支尚未合入；不能把 Mac 获取命令反复用于 Windows，也不能把社区附件当成自动执行授权。
+Windows 用户先读 [Windows 分阶段接入指引](windows-access.md) 与 [Windows 候选准备说明](../../../providers/wcdb-key-tool/README.md)，使用原生 PowerShell 入口 `scripts/access.ps1` / `scripts/reader.ps1`；不能把 Mac 获取命令（`wxkey`）用于 Windows，也不能跳过 SHA-256 核验与双确认直接运行外部脚本。
 
 Codex负责执行检查、准备工具、获取材料、验证和配置。用户不需要寻找或复制key，只需登录自己的微信，并在需要时确认影响、完成系统授权。安装和日常读取不执行获取工具；首次获取属于单独确认的实验性路线。
 
@@ -24,7 +24,7 @@ Codex负责执行检查、准备工具、获取材料、验证和配置。用户
 "${CODEX_HOME:-$HOME/.codex}/skills/wechat-cli/scripts/access.sh" onboard
 ```
 
-默认只检查。已有材料路径确定后，Codex加 `--source /absolute/path/to/access.json --database-root /absolute/path/to/db_storage --apply` 完成验证接入。无需重新获取的明文数据库也可以直接验证配置。
+默认只检查。已有材料路径确定后（含 `wxkey`、`wechat-cli` 的 `all_keys.json` 或 `wcdb-key-tool` 的 64 位十六进制 `wechat-passphrase.json` 口令文件），Codex加 `--source /absolute/path/to/access.json --database-root /absolute/path/to/db_storage --apply` 完成自动派生/校验并写入私有 Reader 配置（不保存原始口令）。无需重新获取的明文数据库也可以直接验证配置。
 
 `provider_required`表示由Codex准备工具；`provider_review_required`表示来源或哈希尚未核验；`authorization_required`表示等待用户确认；`existing_configuration_requires_review`表示先排障，禁止覆盖。顶层 `ok:true`只表示命令完成；`state:ready`和`live_database_read_ok:true`表示配置可读，但仍要单独检查恢复状态。异常结果中没有key或原始聊天。
 
