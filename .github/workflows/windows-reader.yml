@@ -5,13 +5,17 @@ on:
     paths:
       - 'projects/rion-wechat-reader/**'
       - 'providers/wcdb-key-tool/**'
+      - 'scripts/install.ps1'
       - 'skills/wechat-cli/scripts/*.ps1'
+      - 'skills/wechat-intelligence-hub/scripts/*.ps1'
       - '.github/workflows/windows-reader.yml'
   pull_request:
     paths:
       - 'projects/rion-wechat-reader/**'
       - 'providers/wcdb-key-tool/**'
+      - 'scripts/install.ps1'
       - 'skills/wechat-cli/scripts/*.ps1'
+      - 'skills/wechat-intelligence-hub/scripts/*.ps1'
       - '.github/workflows/windows-reader.yml'
   workflow_dispatch:
 
@@ -38,3 +42,30 @@ jobs:
         run: python -m unittest discover -s projects/rion-wechat-reader/tests -p test_windows_native.py -v
       - name: Test Windows provider candidate preparation manifest
         run: python -m unittest discover -s providers/wcdb-key-tool/tests -v
+      - name: Test native Windows install.ps1 end-to-end
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installRoot = Join-Path $env:RUNNER_TEMP "wx-install-py-$($env:pythonLocation -replace '[^A-Za-z0-9]','_')"
+          if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force }
+          & .\scripts\install.ps1 -Prefix $installRoot -WithSqlcipher -WithHtml
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with exit code $LASTEXITCODE" }
+
+          $env:CODEX_HOME = $installRoot
+          & (Join-Path $installRoot 'skills\wechat-cli\scripts\reader.ps1') self-test --require-sqlcipher
+          if ($LASTEXITCODE -ne 0) { throw "reader.ps1 self-test failed" }
+          & (Join-Path $installRoot 'skills\wechat-cli\scripts\access.ps1') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "access.ps1 --help failed" }
+          & (Join-Path $installRoot 'skills\wechat-intelligence-hub\scripts\hub.ps1') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "hub.ps1 --help failed" }
+          & (Join-Path $installRoot 'skills\wechat-intelligence-hub\scripts\hub.ps1') --runtime-info
+          if ($LASTEXITCODE -ne 0) { throw "hub.ps1 --runtime-info failed" }
+          & (Join-Path $installRoot 'share\wechat-intelligence-hub\projects\wechat-intelligence-hub\.venv\Scripts\python.exe') -c "import nh3; print(nh3.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw "Hub nh3 verification failed" }
+
+          # Re-running install.ps1 on an existing prefix must refuse to overwrite (exit 3).
+          $ErrorActionPreference = 'Continue'
+          & .\scripts\install.ps1 -Prefix $installRoot
+          $reinstallCode = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($reinstallCode -ne 3) { throw "Expected exit code 3 on existing install, got $reinstallCode" }

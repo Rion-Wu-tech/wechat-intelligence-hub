@@ -22,7 +22,7 @@
 
 截至 2026-09-17：社区报告 Windows x64、微信 DLL 文件版本 **4.1.13.12** 上接入成功，但其本地获取适配尚未合入本仓库。便携手册只报告虚构数据库测试，未在第二台机器完成真实获取。不要宣称 Windows 一键接入或任意版本可用。
 
-本仓库已加入 Reader 的真实 Windows ACL 检查和新私有输出权限初始化；Windows 原生 CI 已验证虚构材料与数据库的 ACL/导入路径，**仍没有用户本人微信的首次获取与完整日报真机验收**。现有 Bash 安装入口也不能当作原生 Windows 安装器。
+本仓库已加入 Reader 的真实 Windows ACL 检查、新私有输出权限初始化、原生 PowerShell 安装器（`scripts/install.ps1`，支持 `-WithSqlcipher`、`-WithHtml` 与 `-Agent` 多客户端目标）及原生 PowerShell 入口（`access.ps1` / `reader.ps1` / `hub.ps1`）；Windows 原生 CI 已验证虚构材料与数据库的 ACL/导入/安装路径，**仍没有用户本人微信的首次获取与完整日报真机验收**。
 
 ## Codex 的准备与停止条件
 

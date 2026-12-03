@@ -39,6 +39,7 @@ if (Test-Path -LiteralPath $installedScript -PathType Leaf) {
 
 $pythonCandidates = @()
 if ($env:RION_WECHAT_PYTHON) { $pythonCandidates += $env:RION_WECHAT_PYTHON }
+$pythonCandidates += (Join-Path $codexRoot 'share\rion-wechat-cli\venv\Scripts\python.exe')
 if ($env:LOCALAPPDATA) { $pythonCandidates += (Join-Path $env:LOCALAPPDATA 'rion-wechat-cli\venv\Scripts\python.exe') }
 $pythonCandidates += (Join-Path $HOME '.local\share\rion-wechat-cli\venv\Scripts\python.exe')
 

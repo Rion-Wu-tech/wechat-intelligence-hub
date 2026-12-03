@@ -33,7 +33,7 @@ bash projects/wechat-intelligence-hub/scripts/run_demo.sh
 |---|---|---|---|
 | **复用已有授权材料**（`all_keys.json`、schema-2、`salt_keys`、微信 4.1+ 64 位主口令 `wechat-passphrase.json`） | ✅ 支持（含本地 PBKDF2 派生与 HMAC 验签，原始主口令不落盘） | ✅ 支持（原生 CI Python 3.11/3.12 全绿，[执行记录](https://github.com/Rion-Wu-tech/wechat-intelligence-hub/actions/runs/47151322561)） | ❌ 无本机访问能力 |
 | **首次取 Key 候选路线**（默认关闭，不捆绑可执行文件，需审核哈希与双确认） | 🧪 可选候选 [providers/wxkey/](providers/wxkey/README.md)（可能重启微信并重签名副本；新机尚未完成试点） | 🧪 可选候选 [providers/wcdb-key-tool/](providers/wcdb-key-tool/README.md)（只读内存扫描、不重启微信、不自动提权；CI 合成全绿，真机待试点） | ❌ |
-| **实时只读查询、检索、Markdown/HTML 日报** | ✅ 已在维护者本机实读验证 | ✅ 原生 PowerShell 入口 `access.ps1` / `reader.ps1`（CI 合成通过） | ❌ |
+| **实时只读查询、检索、Markdown/HTML 日报** | ✅ 已在维护者本机实读验证 | ✅ 原生一键安装 `scripts/install.ps1` + PowerShell 入口 `access.ps1` / `reader.ps1` / `hub.ps1`（CI 全绿） | ❌ |
 | **通知预览降级模式**（仅入站预览，非完整历史） | ✅ 支持 | ❌ | ❌ |
 | **媒体附件（图片/语音/视频）** | ⚠️ 仅定位本地路径，不自动解密 `.dat` 或转写内容 | ⚠️ 仅定位本地路径 | ❌ |
 | **回复草稿填入输入框**（默认关闭，需逐条确认，不代发） | 🧪 实验性（见 [reply-draft 边界](skills/wechat-intelligence-hub/references/reply-staging.md)） | ❌ 暂未支持 | ❌ |
@@ -105,8 +105,11 @@ cd wechat-intelligence-hub
 - **Windows（PowerShell，Python 3.10+ x64）**：
 
 ```powershell
-python -m venv "$env:LOCALAPPDATA\rion-wechat-cli\venv"
-& "$env:LOCALAPPDATA\rion-wechat-cli\venv\Scripts\python.exe" -m pip install sqlcipher3==0.6.2 zstandard==0.25.0 nh3
+# 一键安装 Skill、本地引擎、隔离 SQLCipher/Zstandard 及 HTML 净化环境（默认写入 Codex 目录）
+.\scripts\install.ps1 -WithSqlcipher -WithHtml
+
+# 如同时安装到多个本地 Agent（支持 codex / claude / cursor / workbuddy / qoder / all）
+.\scripts\install.ps1 -WithSqlcipher -WithHtml -Agent codex,claude,cursor
 
 # 自检并查看当前接入状态
 .\skills\wechat-cli\scripts\reader.ps1 self-test --require-sqlcipher
