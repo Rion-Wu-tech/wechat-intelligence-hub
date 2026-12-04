@@ -75,3 +75,4 @@ jobs:
           $reinstallCode = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
           if ($reinstallCode -ne 3) { throw "Expected exit code 3 on existing install, got $reinstallCode" }
+          exit 0
