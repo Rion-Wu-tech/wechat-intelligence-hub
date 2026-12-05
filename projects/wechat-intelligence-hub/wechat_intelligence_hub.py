@@ -53,6 +53,14 @@ from report_bundle_html import render_report_bundle
 from report_security import protect_document, require_sanitizer, safe_href, sanitize_fragment
 from message_time import local_timestamp as display_timestamp, parse_timestamp, register_time_sql, timestamp_epoch, validate_window
 from message_identity import conversation_key, source_chat_id
+from external_import import SUPPORTED_FORMATS as EXTERNAL_EXPORT_FORMATS, load_external_export
+from media_ingest import (
+    expand_media_inputs,
+    ingest_media_files,
+    init_media_schema,
+    is_unverified_media_evidence,
+    media_extraction_counts,
+)
 
 
 def default_wechat_reader_path() -> str:
@@ -729,8 +737,21 @@ def read_text_messages(path: Path) -> list[Message]:
 def load_messages(paths: list[Path]) -> list[Message]:
     messages: list[Message] = []
     for path in paths:
-        if path.suffix.lower() == ".json":
+        suffix = path.suffix.lower()
+        if suffix == ".json":
             messages.extend(read_json_messages(path))
+        elif suffix in {".jsonl", ".ndjson", ".csv"}:
+            imported = load_external_export([path])
+            messages.extend(
+                Message(
+                    chat=rec.chat,
+                    sender=rec.sender,
+                    time=rec.time,
+                    content=rec.content,
+                    source_file=rec.source_file,
+                )
+                for rec in imported.records
+            )
         else:
             messages.extend(read_text_messages(path))
     return messages
@@ -3523,6 +3544,8 @@ def build_opportunity_candidates(
     private_groups: dict[tuple[str, str], list[Message]] = {}
     group_anchors: dict[tuple[str, str], list[Message]] = {}
     for message in messages:
+        if is_unverified_media_evidence(message.content):
+            continue
         is_group = message.chat in known_group_chats or source_identities[id(message)].endswith("@chatroom")
         is_deal = is_deal_opportunity(message)
         is_training = is_training_project_opportunity(message)
@@ -3799,6 +3822,7 @@ def init_radar_db(conn: sqlite3.Connection) -> None:
         """
     )
     init_opportunity_schema(conn)
+    init_media_schema(conn)
     conn.commit()
 
 
@@ -4836,6 +4860,7 @@ def db_status(args: argparse.Namespace) -> None:
         ).fetchone()[0],
         "feedback": conn.execute("select count(*) from opportunity_feedback").fetchone()[0],
     }
+    media_counts = media_extraction_counts(conn)
     latest = conn.execute(
         "select run_type, since_time, until_time, created_at, groups_count, messages_count, output_dir from runs order by id desc limit 1"
     ).fetchone()
@@ -4845,6 +4870,10 @@ def db_status(args: argparse.Namespace) -> None:
     print(f"消息：{counts['messages']} 条")
     print(f"群摘要：{counts['group_summaries']} 条")
     print(f"链接：{counts['message_links']} 条")
+    print(
+        f"附件/图片离线提取缓存：{media_counts['total']} 条"
+        f"（图片 OCR {media_counts['image_ocr']} 条；文档解析 {media_counts['document']} 条）"
+    )
     print(f"商机：{counts['opportunities']} 个（开放 {counts['open_opportunities']} 个）")
     print(
         f"  待审核候选：{counts['candidates']} 个；正式机会：{counts['formal_opportunities']} 个；"
@@ -6208,6 +6237,225 @@ def scan(args: argparse.Namespace) -> None:
     print(f"输出目录：{out_dir}")
 
 
+def import_export_command(args: argparse.Namespace) -> None:
+    input_paths = [Path(value).expanduser() for value in args.inputs]
+    media_root = Path(args.media_root).expanduser() if getattr(args, "media_root", None) else None
+    try:
+        imported = load_external_export(
+            input_paths,
+            export_format=args.format,
+            media_root=media_root,
+            self_name=args.self_name,
+        )
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"外部归档导入失败：{exc}") from exc
+
+    raw_messages = [
+        Message(
+            chat=rec.chat,
+            sender=rec.sender,
+            time=rec.time,
+            content=rec.content,
+            source_file=rec.source_file,
+        )
+        for rec in imported.records
+    ]
+    watchlist = load_watchlist(args.watchlist)
+    source_list = load_watchlist(args.source_list)
+    exclude_list = load_watchlist(args.exclude_list)
+    messages = filter_by_time(raw_messages, args.since, args.until)
+    messages = filter_by_lists(messages, watchlist, source_list)
+    messages = filter_by_exclude_list(messages, exclude_list)
+    kept_hashes = {message_hash(m) for m in messages}
+
+    out_dir = Path(args.out).expanduser()
+    signals, deals = analyze_messages(messages, out_dir)
+    db_file, inserted_messages, inserted_links = store_messages_to_db(
+        args.db,
+        "external_export",
+        args.since,
+        args.until,
+        messages,
+        out_dir,
+    )
+
+    media_summary = None
+    if getattr(args, "extract_media", False):
+        media_items: list[tuple[Path, dict[str, str]]] = []
+        seen_pairs: set[tuple[Path, str]] = set()
+        for rec in imported.records:
+            msg = Message(
+                chat=rec.chat,
+                sender=rec.sender,
+                time=rec.time,
+                content=rec.content,
+                source_file=rec.source_file,
+            )
+            if message_hash(msg) not in kept_hashes:
+                continue
+            for mpath in rec.media_paths:
+                key = (mpath, rec.chat)
+                if key in seen_pairs:
+                    continue
+                seen_pairs.add(key)
+                media_items.append(
+                    (
+                        mpath,
+                        {
+                            "chat": rec.chat,
+                            "sender": rec.sender,
+                            "time": rec.time,
+                            "source_ref": mpath.name,
+                        },
+                    )
+                )
+        if media_items:
+            conn = connect_radar_db(args.db)
+            try:
+                media_summary = ingest_media_files(
+                    conn,
+                    media_items,
+                    enable_ocr=not getattr(args, "no_ocr", False),
+                )
+            finally:
+                conn.close()
+
+    formats_text = "、".join(f"{k}:{v}" for k, v in sorted(imported.detected_formats.items())) or "无"
+    print(f"读取归档文件：{imported.files_read} 个（识别格式：{formats_text}）")
+    print(f"导入消息：{len(messages)} 条（新写入 {inserted_messages} 条，新写入链接 {inserted_links} 条）")
+    if imported.malformed_lines:
+        print(f"跳过损坏行：{imported.malformed_lines} 行")
+    if imported.skipped_dat_attachments:
+        print(f"跳过加密 .dat 附件：{imported.skipped_dat_attachments} 个（不破解私有加密容器）")
+    if imported.media_paths_rejected:
+        print(f"拦截越界媒体路径：{imported.media_paths_rejected} 个")
+    if media_summary is not None:
+        print(
+            f"明文媒体/图片离线提取：{media_summary.extracted_ok}/{media_summary.processed} 成功"
+            f"（缓存命中 {media_summary.cache_hits}，失败 {media_summary.failed}）"
+        )
+    print(f"识别信号：{len(signals)} 条；聚合对象：{len(deals)} 个")
+    print(f"本地情报库：{db_file}")
+    print(f"输出目录：{out_dir}")
+
+
+def media_ingest_command(args: argparse.Namespace) -> None:
+    input_paths = [Path(value).expanduser() for value in args.inputs]
+    try:
+        files = expand_media_inputs(input_paths)
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    items = [
+        (
+            path,
+            {
+                "chat": args.chat or "",
+                "sender": args.sender or "",
+                "time": args.time or "",
+                "source_ref": path.name,
+            },
+        )
+        for path in files
+    ]
+    conn = connect_radar_db(args.db)
+    init_radar_db(conn)
+    try:
+        summary = ingest_media_files(
+            conn,
+            items,
+            enable_ocr=not args.no_ocr,
+        )
+    finally:
+        conn.close()
+
+    indexed_evidence = 0
+    if args.index_messages:
+        evidence_messages = [
+            Message(
+                chat=item.source_chat or "未归属附件",
+                sender=item.source_sender or "附件提取",
+                time=item.source_time,
+                content=item.evidence_line(),
+                source_file=f"media-ingest:{item.extractor}:{item.file_name}",
+            )
+            for item in summary.items
+            if item.status == "ok" and item.evidence_line()
+        ]
+        if evidence_messages:
+            _, indexed_evidence, _ = store_messages_to_db(
+                args.db,
+                "media_ingest",
+                None,
+                None,
+                evidence_messages,
+                Path(args.out).expanduser() if args.out else Path("output/media-ingest"),
+            )
+
+    if args.out:
+        out_dir = Path(args.out).expanduser()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        md_lines = [
+            "# 明文附件与标准图片离线提取报告（待核实）",
+            "",
+            "> 所有图片 OCR 与文档提取结果均标注 `待核实`，仅作辅助证据，不自动改动已确认商单金额或阶段。",
+            "",
+            f"- 处理文件：{summary.processed} 个（成功 {summary.extracted_ok}；缓存命中 {summary.cache_hits}；跳过 `.dat` {summary.skipped_dat}；跳过不支持 {summary.skipped_unsupported}；失败 {summary.failed}）",
+            "",
+        ]
+        for item in summary.items:
+            line = item.evidence_line(max_chars=600)
+            if line:
+                chat_prefix = f"{item.source_chat}｜" if item.source_chat else ""
+                md_lines.append(f"- **{chat_prefix}{item.source_time}**：{line}")
+            else:
+                md_lines.append(f"- **{item.file_name}**：状态 `{item.status}`（{item.extractor}）")
+        (out_dir / "media_extractions.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+        (out_dir / "media_extractions.json").write_text(
+            json.dumps(
+                {
+                    "processed": summary.processed,
+                    "extracted_ok": summary.extracted_ok,
+                    "cache_hits": summary.cache_hits,
+                    "skipped_dat": summary.skipped_dat,
+                    "skipped_unsupported": summary.skipped_unsupported,
+                    "failed": summary.failed,
+                    "items": [
+                        {
+                            "file_name": item.file_name,
+                            "file_ext": item.file_ext,
+                            "media_kind": item.media_kind,
+                            "extractor": item.extractor,
+                            "status": item.status,
+                            "evidence_label": item.evidence_label,
+                            "cached": item.cached,
+                            "source_chat": item.source_chat,
+                            "source_sender": item.source_sender,
+                            "source_time": item.source_time,
+                            "char_count": len(item.extracted_text),
+                            "evidence_line": item.evidence_line(),
+                        }
+                        for item in summary.items
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    print(
+        f"明文附件/图片提取完成：处理 {summary.processed} 个，成功 {summary.extracted_ok} 个"
+        f"（缓存命中 {summary.cache_hits}，跳过 .dat {summary.skipped_dat}，跳过不支持 {summary.skipped_unsupported}，失败 {summary.failed}）"
+    )
+    if args.index_messages:
+        print(f"写入辅助检索证据：{indexed_evidence} 条（均标注待核实，不自动推进商单阶段）")
+    print(f"本地情报库：{Path(args.db).expanduser()}")
+    if args.out:
+        print(f"报告目录：{Path(args.out).expanduser()}")
+
+
 def run_vault_cli(vault_cli: Path, vault_args: list[str], python_bin: str) -> Any:
     command = [python_bin, str(vault_cli), *vault_args]
     result = subprocess.run(command, text=True, capture_output=True)
@@ -7416,6 +7664,44 @@ def build_parser() -> argparse.ArgumentParser:
     links_parser.add_argument("--limit", type=int, default=50, help="最多输出多少个链接")
     links_parser.add_argument("--out", default="output/db-cross-group-links.md", help="输出 Markdown 文件")
     links_parser.set_defaults(func=db_links)
+
+    import_export_parser = subparsers.add_parser(
+        "import-export",
+        help="导入外部归档工具导出的标准 JSON / JSONL / CSV 消息流（WeFlow / chatlog / Moect / ChatLab）与明文媒体路径",
+    )
+    import_export_parser.add_argument("inputs", nargs="+", help="导出的 JSON / JSONL / CSV 文件或目录")
+    import_export_parser.add_argument(
+        "--format",
+        choices=list(EXTERNAL_EXPORT_FORMATS),
+        default="auto",
+        help="归档格式（默认 auto 自动识别）",
+    )
+    import_export_parser.add_argument("--media-root", help="可选：明文媒体文件根目录（严格限制在该目录及导出目录内）")
+    import_export_parser.add_argument("--extract-media", action="store_true", help="同时对引用的明文文档和标准图片执行离线提取/OCR 并缓存")
+    import_export_parser.add_argument("--no-ocr", action="store_true", help="配合 --extract-media 使用，仅解析明文文档，跳过图片 OCR")
+    import_export_parser.add_argument("--self-name", default="我", help="己方发言人名称映射（默认 我）")
+    import_export_parser.add_argument("--watchlist", help="合作方名单 txt")
+    import_export_parser.add_argument("--source-list", help="资源群名单 txt")
+    import_export_parser.add_argument("--exclude-list", help="排除名单 txt")
+    import_export_parser.add_argument("--since", help="只保留这个时间之后的消息")
+    import_export_parser.add_argument("--until", help="只保留这个时间之前的消息")
+    import_export_parser.add_argument("--out", default="output/external-import", help="输出目录")
+    import_export_parser.add_argument("--db", default=DEFAULT_RADAR_DB, help="本地情报库 SQLite 路径")
+    import_export_parser.set_defaults(func=import_export_command)
+
+    media_ingest_parser = subparsers.add_parser(
+        "media-ingest",
+        help="解析本地明文文档（PDF/DOCX/XLSX/PPTX/TXT/CSV）与标准图片（PNG/JPG/WEBP/HEIC）离线 OCR 并写入待核实缓存",
+    )
+    media_ingest_parser.add_argument("inputs", nargs="+", help="文件或目录（自动跳过加密 .dat）")
+    media_ingest_parser.add_argument("--chat", help="可选：归属会话名")
+    media_ingest_parser.add_argument("--sender", help="可选：归属发言人")
+    media_ingest_parser.add_argument("--time", help="可选：归属时间（YYYY-MM-DD HH:MM:SS），默认取文件修改时间")
+    media_ingest_parser.add_argument("--no-ocr", action="store_true", help="仅解析明文文档，跳过图片离线 OCR")
+    media_ingest_parser.add_argument("--index-messages", action="store_true", help="将提取文本作为 [图片OCR｜待核实] / [附件提取｜待核实] 辅助证据写入检索表（不自动推进商单）")
+    media_ingest_parser.add_argument("--db", default=DEFAULT_RADAR_DB, help="本地情报库 SQLite 路径")
+    media_ingest_parser.add_argument("--out", help="可选：输出 Markdown / JSON 报告目录")
+    media_ingest_parser.set_defaults(func=media_ingest_command)
     return parser
 
 

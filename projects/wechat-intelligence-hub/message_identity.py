@@ -2,8 +2,10 @@
 
 
 def source_chat_id(source_file: str) -> str:
-    prefix = "wechat-cli:timeline:"
-    return source_file[len(prefix):].strip() if source_file.startswith(prefix) else ""
+    for prefix in ("wechat-cli:timeline:", "external-export:chat:"):
+        if source_file.startswith(prefix):
+            return source_file[len(prefix):].strip()
+    return ""
 
 
 def conversation_key(chat: str, source_file: str) -> tuple[str, str]:

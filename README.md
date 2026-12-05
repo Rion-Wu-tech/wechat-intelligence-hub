@@ -193,6 +193,9 @@ python3 wechat_intelligence_hub.py profile-init \
 ```
 
 - **任意时间范围与双格式交付**：24/48 小时只是常用窗口，可自由指定一周、一个月或任意起止日期。多会话复合报告默认生成 `wechat_daily_full.md`、`wechat-report/` 与 `wechat_daily_report.html`；单个对象查询与回复草稿默认直接在 Agent 对话中回答（需要落盘双版本时说明“同时输出 Markdown 和 HTML”即可）。
+- **外部标准归档导入与明文附件离线 OCR**：若暂不直连微信本地数据库，或需把本地明文合同/报价表（PDF/DOCX/XLSX/PPTX/TXT/CSV）及已保存的标准截图（PNG/JPG/WEBP/HEIC）纳入日报，可使用：
+  - `hub.sh import-export <归档JSON/JSONL/CSV或目录> --media-root <明文媒体目录> --extract-media`（兼容 WeFlow / chatlog / Moect / ChatLab 导出格式，自动拦截路径穿越并跳过 `.dat`）。
+  - `hub.sh media-ingest <明文文档或标准图片目录> --chat "合作方名"`（调用系统原生离线 OCR：macOS Vision / Windows WinRT，零联网，结果统一标注 `[图片OCR｜待核实]` / `[附件提取｜待核实]` 写入缓存，不自动改动已确认商单金额与阶段）。
 - 更完整的命令参考、定期增量更新与输出说明见 [`docs/USAGE.md`](docs/USAGE.md)。
 
 ## 隐私与安全

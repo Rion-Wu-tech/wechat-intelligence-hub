@@ -8,6 +8,7 @@ from typing import Any, Iterable
 
 from message_time import register_time_sql, timestamp_epoch, validate_window
 from message_identity import conversation_key
+from media_ingest import query_media_extractions
 
 
 COMMERCIAL_TERMS = re.compile(
@@ -776,7 +777,21 @@ def person_report(
     lines.extend(["", "## 最近上下文", ""])
     for row in messages[-12:]:
         lines.append(f"- **{row['time']}｜{row['sender']}**：{shorten(row['content'])}")
-    return "\n".join(lines) + "\n", {"chat": chat, "messages": len(messages), "opportunities": len(opportunities)}
+    media_rows = query_media_extractions(conn, chat=chat, limit=8)
+    if media_rows:
+        lines.extend(["", "## 附件与图片离线提取（待核实）", ""])
+        lines.append("> 以下文本由本地文档解析或离线 OCR 提取，均需人工核实，不自动变更商单金额或阶段。")
+        for mrow in media_rows:
+            snippet = shorten(" ".join(str(mrow["extracted_text"]).split()), 180)
+            lines.append(
+                f"- **{mrow['source_time']}｜[{mrow['evidence_label']}] {mrow['file_name']}**：{snippet}"
+            )
+    return "\n".join(lines) + "\n", {
+        "chat": chat,
+        "messages": len(messages),
+        "opportunities": len(opportunities),
+        "media_extractions": len(media_rows),
+    }
 
 
 def expand_topic_terms(topic: str, extra_keywords: Iterable[str] = ()) -> list[str]:
@@ -1164,6 +1179,22 @@ def brief_report(
     for row in reversed(unique_attachments):
         lines.append(f"- **{row['time']}｜{row['chat']}｜{row['sender']}**：{row['content']}")
 
+    extracted_media = query_media_extractions(
+        conn,
+        since_time=since_dt.strftime(fmt),
+        until_time=current.strftime(fmt),
+        limit=10,
+    )
+    if extracted_media:
+        lines.extend(["", "## 附件与图片离线提取（待核实）", ""])
+        lines.append("> 以下文本由本地明文文档解析或离线 OCR 提取，仅作辅助参考，需人工核实。")
+        for mrow in extracted_media:
+            chat_label = f"{mrow['source_chat']}｜" if mrow["source_chat"] else ""
+            snippet = shorten(" ".join(str(mrow["extracted_text"]).split()), 180)
+            lines.append(
+                f"- **{mrow['source_time']}｜{chat_label}[{mrow['evidence_label']}] {mrow['file_name']}**：{snippet}"
+            )
+
     metadata = {
         "messages": len(current_rows),
         "chats": chat_count(current_rows),
@@ -1172,6 +1203,7 @@ def brief_report(
         "candidates": len(candidate_opportunities),
         "pending_replies": len(pending_replies),
         "open_promises": len(open_promises),
+        "media_extractions": len(extracted_media),
         "freshness_hours": freshness_hours,
         "coverage_comparable": coverage_comparable,
         "window_total": current_coverage["total"],

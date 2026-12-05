@@ -79,6 +79,8 @@ Windows 接入反馈先由 `wechat-cli` 按 `references/windows-access.md` 分�
 | 查看或更新合作进度 | `opportunities` / `opportunity-update` | 持久化管线是状态来源 |
 | 清理长期未确认候选 | `opportunity-maintain` | 默认只预览；确认后才 `--apply` 标记过期 |
 | 用户纠正误报、假商单或低优先级 | `feedback-add` | 立即持久化纠正 |
+| 导入外部归档工具导出的标准 JSON / JSONL / CSV | `import-export` | 兼容 WeFlow / chatlog / Moect / ChatLab 导出流与明文媒体目录（跳过 `.dat`），写入情报库并生成日报 |
+| 解析本地明文文档（PDF/DOCX/XLSX/PPTX/TXT/CSV）与标准图片离线 OCR | `media-ingest` | 仅处理未加密明文附件与标准图片（macOS Vision / Windows WinRT 离线 OCR），结果统一标注 `待核实` 并写入缓存，不自动推进商单金额或阶段 |
 
 ## Execution Protocol
 
