@@ -70,18 +70,24 @@ Rion 的通用 Skill 合集 `rionwu-skills` 只负责收录、发现和链接本
 
 </details>
 
-### 方式一：直接让本地 Agent 安装和配置（推荐）
+### 方式一：直接让本地 Agent 安装与只读配置（推荐）
 
-把下面这段直接发给你正在用的本地 Agent（Claude Code、Codex、Cursor、Antigravity、WorkBuddy、Qoder 等均可），不需要自己逐条敲命令：
+把下面这段直接发给你正在用的本地 Agent（Claude Code、Codex、Cursor、Antigravity、WorkBuddy、Qoder 等均可）：
 
 ```text
-请从 https://github.com/Rion-Wu-tech/wechat-intelligence-hub 安装微信CLI和微信个人情报库，接入这台电脑上我自己的微信。
-先读取仓库说明，检查是否已经安装、当前配置是否可用；已有可用配置或key就复用，不覆盖我的个人Profile和数据。
-缺少依赖由你处理；确实缺key时，先按操作系统核对是否存在已审核的获取路线。仅在该路线适配本机、说明影响并经我单独确认后执行；没有适配路线就报告缺口，不运行未经审核的工具。我负责登录微信和完成系统授权，不会把密码或key发给你。
-完成数据库验证和配置后，告诉我能读取哪些范围、还有什么未就绪；再协助初始化个人情报库。遇到错误请定位并修复，不要把一堆命令交给我，也不要无限重试。
+请从 https://github.com/Rion-Wu-tech/wechat-intelligence-hub 安装微信CLI和微信个人情报库，帮我检查并配置本机只读数据库读取环境。
+先读取仓库说明，检查是否已安装、当前只读配置是否可用；若本机已有配置或已导出的访问材料（如 wechat-passphrase.json / all_keys.json）就直接验证复用，不覆盖我的个人 Profile 和数据。
+缺少运行依赖由你安装；如果本机尚未生成数据库访问材料，请运行 access.sh guide --text（Windows 运行 access.ps1 guide --text）把本机自助步骤告诉我，由我在自己的终端完成后再交给你做只读校验。我不会把密码或密钥发进对话。
+数据库只读校验通过（doctor 显示 ready）后，告诉我可读范围并协助初始化个人情报库。
 ```
 
-这是有人确认关键操作的受控工作流，不是无条件、无人值守的解密。升级与排障提示词见[配置与排障提示词](docs/USAGE.md#让codex处理配置与排障)。
+> **若需在本机终端独立完成首次配置（职责分离，3 步完成）**
+> 当 AI 助手不执行密钥准备操作时，直接在**你自己的电脑终端**完成配置即可永久接通，AI 全程仅负责只读检索：
+> 1. **查看本机自助向导**：macOS/Linux 运行 `./skills/wechat-cli/scripts/access.sh guide --text`，Windows PowerShell 运行 `.\skills\wechat-cli\scripts\access.ps1 guide --text`。
+> 2. **在本机终端完成一次材料准备与只读绑定**：按终端输出的对应文档（Windows 看 [providers/wcdb-key-tool/README.md](providers/wcdb-key-tool/README.md)，macOS 看 [providers/wxkey/README.md](providers/wxkey/README.md)）生成本机材料后，运行 `onboard --source <材料文件> --database-root <db_storage> --apply`（全程密钥与口令只留在你本机私有目录，不经过 AI）。
+> 3. **回到 AI 助手直接用**：对 Codex / Claude 说：`我已在本机完成只读数据库配置接入，请先运行 doctor 确认可读，再帮我生成过去 24 小时的微信情报日报。`
+
+升级与排障提示词见[配置与排障提示词](docs/USAGE.md#让codex处理配置与排障)。
 
 ### 方式二：手动安装
 
@@ -97,7 +103,11 @@ cd wechat-intelligence-hub
 - **macOS / Linux**：
 
 ```bash
+# 默认安装到 Codex 目录
 ./scripts/install.sh --with-sqlcipher --with-html
+
+# 如同时安装到多个本地 Agent（支持 codex / claude / cursor / workbuddy / qoder / all）
+./scripts/install.sh --with-sqlcipher --with-html --agent codex,claude,cursor
 ```
 
 不传参数时会同时安装 `wechat-cli`、`wechat-intelligence-hub` 及其本地引擎（`--with-html` 在 Hub 独立 `.venv` 内安装固定版本 HTML 净化库 `nh3`，不污染全局 Python；生成 HTML 另需本机 Pandoc，缺失时仅报错不降级，纯 Markdown 仍可用）。只需独立 CLI 时，可运行 `projects/rion-wechat-reader/install.sh --with-sqlcipher`。
@@ -120,9 +130,9 @@ cd wechat-intelligence-hub
 
 | Agent 客户端 | Skill 目录 / 接入方式 |
 |---|---|
-| **Codex** | `./scripts/install.sh` 默认自动写入 `${CODEX_HOME:-$HOME/.codex}/skills` |
-| **Claude Code** | 将 `skills/wechat-cli` 与 `skills/wechat-intelligence-hub` 软链或复制到 `~/.claude/skills/` |
-| **Cursor / Antigravity / WorkBuddy / Qoder / OpenClaw** | 将 `skills/wechat-cli` 与 `skills/wechat-intelligence-hub` 链接或导入到对应客户端的 Skills 目录，或直接在对话中指向本仓库路径 |
+| **Codex** | `./scripts/install.sh` / `.\scripts\install.ps1` 默认自动写入 `${CODEX_HOME:-$HOME/.codex}/skills` |
+| **Claude Code / Cursor / WorkBuddy / Qoder** | 安装时加 `--agent claude,cursor,workbuddy,qoder`（Windows 加 `-Agent ...`）一键装入对应客户端目录，共用同一套本地引擎 |
+| **Antigravity / OpenClaw / 自定义目录** | 使用 `--skill-root <目录>`（Windows 用 `-SkillRoot <目录>`）指向客户端 Skills 目录，或在对话中直接指向本仓库 |
 
 > 已有旧安装升级前，请保留个人 Profile、数据库与 `~/.config/rion-wechat-reader/` 配置；安装器不会覆盖已有目录。
 

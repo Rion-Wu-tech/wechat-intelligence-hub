@@ -65,11 +65,15 @@ python3 -m py_compile "$repo_root/projects/rion-wechat-reader/scripts/capability
 python3 -m py_compile "$repo_root/projects/rion-wechat-reader/scripts/live_parity.py"
 
 bash -n \
+  "$repo_root/scripts/install.sh" \
+  "$repo_root/scripts/validate.sh" \
   "$repo_root/projects/rion-wechat-reader/install.sh" \
   "$repo_root/projects/rion-wechat-reader/launcher.sh" \
   "$repo_root/projects/rion-wechat-reader/scripts/validate_sqlcipher.sh" \
   "$repo_root/skills/wechat-cli/scripts/reader.sh" \
-  "$repo_root/skills/wechat-cli/scripts/access.sh"
+  "$repo_root/skills/wechat-cli/scripts/access.sh" \
+  "$repo_root/skills/wechat-intelligence-hub/scripts/hub.sh" \
+  "$repo_root/skills/wechat-intelligence-hub/scripts/radar.sh"
 
 if rg -n 'command -v wechat-cli' "$repo_root/skills/wechat-cli/scripts/reader.sh"; then
   echo "The public wrapper must not silently discover an old wechat-cli installation." >&2
@@ -108,6 +112,42 @@ PATH="/usr/bin:/bin" CODEX_HOME="$codex_skill_install_test" \
 HOME="$codex_skill_install_test/home" PATH="/usr/bin:/bin" CODEX_HOME="$codex_skill_install_test" \
   "$codex_skill_install_test/skills/wechat-intelligence-hub/scripts/hub.sh" --help >/dev/null
 rm -rf -- "$codex_skill_install_test"
+trap - EXIT
+
+multi_agent_install_test="$(mktemp -d)"
+trap 'rm -rf -- "$multi_agent_install_test"' EXIT
+HOME="$multi_agent_install_test/home" CODEX_HOME="$multi_agent_install_test/codex" \
+  /bin/bash "$repo_root/scripts/install.sh" --agent claude,workbuddy >/dev/null
+test -f "$multi_agent_install_test/home/.claude/skills/wechat-cli/SKILL.md"
+test -f "$multi_agent_install_test/home/.claude/skills/wechat-intelligence-hub/SKILL.md"
+test -f "$multi_agent_install_test/home/.workbuddy/skills/wechat-cli/SKILL.md"
+test -f "$multi_agent_install_test/home/.workbuddy/skills/wechat-intelligence-hub/SKILL.md"
+(
+  cd "$multi_agent_install_test"
+  HOME="$multi_agent_install_test/home" PATH="/usr/bin:/bin" CODEX_HOME="$multi_agent_install_test/codex" \
+    "$multi_agent_install_test/home/.claude/skills/wechat-cli/scripts/reader.sh" self-test >/dev/null
+  HOME="$multi_agent_install_test/home" PATH="/usr/bin:/bin" CODEX_HOME="$multi_agent_install_test/codex" \
+    "$multi_agent_install_test/home/.claude/skills/wechat-cli/scripts/access.sh" --help >/dev/null
+  HOME="$multi_agent_install_test/home" PATH="/usr/bin:/bin" CODEX_HOME="$multi_agent_install_test/codex" \
+    "$multi_agent_install_test/home/.claude/skills/wechat-intelligence-hub/scripts/hub.sh" --help >/dev/null
+)
+custom_root_install_test="$(mktemp -d)"
+trap 'rm -rf -- "$multi_agent_install_test" "$custom_root_install_test"' EXIT
+HOME="$custom_root_install_test/home" CODEX_HOME="$custom_root_install_test/codex" \
+  /bin/bash "$repo_root/scripts/install.sh" --skill-root "$custom_root_install_test/custom-skills" >/dev/null
+test -f "$custom_root_install_test/custom-skills/wechat-cli/SKILL.md"
+test -f "$custom_root_install_test/custom-skills/wechat-intelligence-hub/SKILL.md"
+set +e
+HOME="$custom_root_install_test/home" CODEX_HOME="$custom_root_install_test/codex" \
+  /bin/bash "$repo_root/scripts/install.sh" --skill-root "$custom_root_install_test/custom-skills" >/dev/null 2>&1
+reinstall_exit=$?
+HOME="$custom_root_install_test/home" CODEX_HOME="$custom_root_install_test/codex" \
+  /bin/bash "$repo_root/scripts/install.sh" --agent bogus >/dev/null 2>&1
+bad_agent_exit=$?
+set -e
+test "$reinstall_exit" -eq 3
+test "$bad_agent_exit" -eq 2
+rm -rf -- "$multi_agent_install_test" "$custom_root_install_test"
 trap - EXIT
 
 if [ -n "${RION_WECHAT_SQLCIPHER_WHEEL:-}" ]; then

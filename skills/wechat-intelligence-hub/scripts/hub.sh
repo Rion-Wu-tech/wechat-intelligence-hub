@@ -28,6 +28,7 @@ if [ -z "$PROJECT_DIR" ]; then
     "$PWD" \
     "$SCRIPT_DIR/../../../../projects/wechat-intelligence-hub" \
     "$SCRIPT_DIR/../../../share/wechat-intelligence-hub/projects/wechat-intelligence-hub" \
+    "${CODEX_HOME:-$HOME/.codex}/share/wechat-intelligence-hub/projects/wechat-intelligence-hub" \
     "$HOME/wechat-intelligence-hub" \
     "$HOME/Documents/wechat-intelligence-hub"
   do

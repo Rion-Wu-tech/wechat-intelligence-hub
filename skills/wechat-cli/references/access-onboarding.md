@@ -2,6 +2,8 @@
 
 Windows 用户先读 [Windows 分阶段接入指引](windows-access.md) 与 [Windows 候选准备说明](../../../providers/wcdb-key-tool/README.md)，使用原生 PowerShell 入口 `scripts/access.ps1` / `scripts/reader.ps1`；不能把 Mac 获取命令（`wxkey`）用于 Windows，也不能跳过 SHA-256 核验与双确认直接运行外部脚本。
 
+> **本机自助配置入口（`guide`）**：若需将首次配置与 AI 对话分离，用户可在本人终端执行 `access.sh guide --text`（macOS/Linux）或 `access.ps1 guide --text`（Windows），完成材料校验与 `onboard --source <材料> --database-root <db_storage> --apply` 后，回到 AI 对话仅执行 `doctor` 与只读情报分析。
+
 Codex负责执行检查、准备工具、获取材料、验证和配置。用户不需要寻找或复制key，只需登录自己的微信，并在需要时确认影响、完成系统授权。安装和日常读取不执行获取工具；首次获取属于单独确认的实验性路线。
 
 ## 用户怎么调用

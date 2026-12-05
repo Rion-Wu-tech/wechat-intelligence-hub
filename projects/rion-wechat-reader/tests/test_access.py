@@ -689,6 +689,37 @@ class AccessOnboardingTests(unittest.TestCase):
         finally:
             fixture.tearDown()
 
+    def test_guide_and_self_service_route_never_expose_paths_or_secrets(self):
+        from argparse import Namespace
+        args = Namespace(config=self.root / "reader/config.json", database_root=self.db, max_files=100, text=True)
+        with mock.patch.object(access, "access_status", return_value={
+            "state": "needs_access",
+            "live_database_read_ok": False,
+            "environment": {"system": "Windows"},
+            "counts": {},
+        }), mock.patch.object(access, "known_material_candidates", return_value=[]), \
+             mock.patch.object(access.reader, "sqlcipher_driver", return_value=(object(), "sqlcipher3")):
+            report = access.guide(args)
+            text = access.format_guide_text(report)
+        self.assertEqual(report["self_service_route"]["mode"], "external_provider_self_service")
+        self.assertEqual(report["self_service_route"]["provider_doc"], "providers/wcdb-key-tool/README.md")
+        self.assertNotIn(str(self.root), json.dumps(report, ensure_ascii=False))
+        self.assertIn("providers/wcdb-key-tool/README.md", text)
+        self.assertIn("本机自助接入向导", text)
+
+        # When known material exists locally, guide routes directly to import_existing_backup.
+        with mock.patch.object(access, "access_status", return_value={
+            "state": "needs_access",
+            "live_database_read_ok": False,
+            "environment": {"system": "Darwin"},
+            "counts": {},
+        }), mock.patch.object(access, "known_material_candidates", return_value=[
+            {"tool": "wcdb-key-tool", "location": "~/.wcdb-key-tool/wechat-passphrase.json", "importable": True}
+        ]), mock.patch.object(access.reader, "sqlcipher_driver", return_value=(object(), "sqlcipher3")):
+            report2 = access.guide(args)
+        self.assertEqual(report2["state"], "existing_provider_material_available")
+        self.assertEqual(report2["self_service_route"]["mode"], "import_existing_backup")
+
 
 if __name__ == "__main__":
     unittest.main()
